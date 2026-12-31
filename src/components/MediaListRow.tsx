@@ -35,6 +35,10 @@ export function MediaListRow({
   onDelete,
 }: MediaListRowProps) {
   const [hasError, setHasError] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+
+  const videoPosterUrl =
+    item.kind === 'video' ? `/api/media/${encodeURIComponent(item.storageFile)}/poster` : '';
 
   const ext = formatFileExtension(item.mimeType, item.originalName);
   const dims = getDimensionsLabel(item.width, item.height);
@@ -91,14 +95,25 @@ export function MediaListRow({
           />
         ) : (
           <>
-            <video
-              src={item.url}
-              preload="metadata"
-              muted
-              playsInline
-              onError={() => setHasError(true)}
-              className="h-full w-full object-cover"
-            />
+            {!posterFailed ? (
+              <img
+                src={videoPosterUrl}
+                alt={item.name}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                onError={() => setPosterFailed(true)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <video
+                src={`${item.url}#t=0.1`}
+                preload="metadata"
+                muted
+                playsInline
+                onError={() => setHasError(true)}
+                className="h-full w-full object-cover"
+              />
+            )}
             <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
             </span>

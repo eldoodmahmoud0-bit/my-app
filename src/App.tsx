@@ -38,6 +38,13 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { formatCountLabel } from './utils/format';
 import { Header } from './components/Header';
 import { OfflineBanner } from './components/OfflineBanner';
+import { SponsorBanner } from './components/SponsorBanner';
+import { AdsManagerModal } from './components/AdsManagerModal';
+import {
+  subscribeAllAds,
+  subscribePublicAds,
+  type AdItem,
+} from './services/adsStore';
 import { UploadZone } from './components/UploadZone';
 import { Toolbar } from './components/Toolbar';
 import { MediaCard } from './components/MediaCard';
@@ -104,6 +111,8 @@ export default function App() {
     count: number;
   } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [ads, setAds] = useState<AdItem[]>([]);
+  const [showAdsManager, setShowAdsManager] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -146,11 +155,27 @@ export default function App() {
     if (!isOwner) {
       setSelectMode(false);
       setSelectedIds(new Set());
+      setShowAdsManager(false);
       if (activeFilter === 'favorites') {
         setActiveFilter('all');
       }
     }
   }, [activeFilter, isOwner]);
+
+  // Subscribe to custom sponsor ads (owner sees all, visitors see active only)
+  useEffect(() => {
+    if (!authReady) return;
+    const unsubscribe = isOwner
+      ? subscribeAllAds(
+          (list) => setAds(list),
+          () => {}
+        )
+      : subscribePublicAds(
+          (list) => setAds(list),
+          () => {}
+        );
+    return unsubscribe;
+  }, [authReady, isOwner]);
 
   // Subscribe to public Firestore gallery items (works for visitors & owner)
   useEffect(() => {
@@ -761,7 +786,13 @@ export default function App() {
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+        <SponsorBanner
+          customAds={ads}
+          isOwner={isOwner}
+          onManageAds={() => setShowAdsManager(true)}
+        />
+
         {isLoading ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {[0, 1, 2, 3].map((idx) => (
@@ -961,6 +992,15 @@ export default function App() {
           </span>
 
           <div className="flex items-center gap-5">
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => setShowAdsManager(true)}
+                className="text-ink-muted underline-offset-4 transition-colors hover:text-accent-hover hover:underline cursor-pointer"
+              >
+                إدارة الإعلانات
+              </button>
+            )}
             {isOwner && items.length > 0 && (
               <button
                 type="button"
@@ -1052,6 +1092,14 @@ export default function App() {
         }}
         onCancel={() => setConfirmState(null)}
       />
+
+      {isOwner && showAdsManager && (
+        <AdsManagerModal
+          ads={ads}
+          onClose={() => setShowAdsManager(false)}
+          onNotify={(msg) => showToast(msg)}
+        />
+      )}
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

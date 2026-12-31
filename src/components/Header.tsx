@@ -33,14 +33,23 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-30 border-b border-border-subtle bg-canvas/90 backdrop-blur-md">
+      <div
+        aria-hidden="true"
+        className="h-[2px] w-full bg-gradient-to-l from-brand-red via-accent to-brand-red"
+      />
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6 lg:px-8">
-        {/* Zone 1: Single-element brand wordmark */}
+        {/* Zone 1: Brand logo & wordmark */}
         <button
           type="button"
           onClick={() => onFilterChange('all')}
-          className="font-display text-lg font-bold tracking-tight text-ink whitespace-nowrap shrink-0 transition-colors hover:text-white cursor-pointer"
+          className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-ink whitespace-nowrap shrink-0 transition-colors hover:text-white cursor-pointer"
         >
-          معرض الوسائط
+          <img
+            src="/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp"
+            alt="شعار x مترجم"
+            className="h-8 w-8 rounded-lg object-cover ring-1 ring-border-subtle shrink-0"
+          />
+          <span>x مترجم</span>
         </button>
 
         {/* Zone 2: Concise single-line navigation links */}
@@ -60,7 +69,7 @@ export function Header({
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-[21px] h-[2px] bg-accent rounded-full"
+                    className="absolute inset-x-0 -bottom-[21px] h-[2px] rounded-full bg-gradient-to-l from-brand-red to-accent"
                   />
                 )}
               </button>

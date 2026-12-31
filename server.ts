@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -100,6 +101,107 @@ function getSubtitlePathForMedia(filename: string): string | null {
   const full = resolveSafeUploadPath(filename);
   if (!full) return null;
   return `${full}.subs.json`;
+}
+
+function getPosterPathForMedia(filename: string): string | null {
+  const full = resolveSafeUploadPath(filename);
+  if (!full) return null;
+  return `${full}.poster.jpg`;
+}
+
+const inFlightPosterJobs = new Map<string, Promise<boolean>>();
+
+function runFfmpegFrame(
+  videoPath: string,
+  outPath: string,
+  seekSeconds: string,
+  useThumbnailFilter = false
+): Promise<boolean> {
+  const args = useThumbnailFilter
+    ? [
+        '-y',
+        '-loglevel',
+        'error',
+        '-i',
+        videoPath,
+        '-frames:v',
+        '1',
+        '-vf',
+        "thumbnail=90,scale='min(640,iw)':-2",
+        '-q:v',
+        '4',
+        outPath,
+      ]
+    : [
+        '-y',
+        '-loglevel',
+        'error',
+        '-ss',
+        seekSeconds,
+        '-i',
+        videoPath,
+        '-frames:v',
+        '1',
+        '-vf',
+        "scale='min(640,iw)':-2",
+        '-q:v',
+        '4',
+        outPath,
+      ];
+
+  return new Promise((resolve) => {
+    execFile('ffmpeg', args, { timeout: 15000 }, (err) => {
+      if (err) {
+        resolve(false);
+        return;
+      }
+      try {
+        resolve(fs.existsSync(outPath) && fs.statSync(outPath).size > 0);
+      } catch {
+        resolve(false);
+      }
+    });
+  });
+}
+
+async function ensureVideoPoster(videoPath: string, posterPath: string): Promise<boolean> {
+  if (fs.existsSync(posterPath)) return true;
+
+  const existing = inFlightPosterJobs.get(posterPath);
+  if (existing) return existing;
+
+  const job = (async () => {
+    const tmpPath = `${posterPath}.${crypto.randomUUID()}.tmp.jpg`;
+    try {
+      let ok = await runFfmpegFrame(videoPath, tmpPath, '0.2', false);
+      const sizeBytes = ok && fs.existsSync(tmpPath) ? fs.statSync(tmpPath).size : 0;
+      if (!ok || sizeBytes < 3500) {
+        const thumbOk = await runFfmpegFrame(videoPath, tmpPath, '0', true);
+        if (thumbOk) ok = true;
+      }
+      if (!ok) {
+        ok = await runFfmpegFrame(videoPath, tmpPath, '0', false);
+      }
+      if (!ok) {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        return false;
+      }
+      fs.renameSync(tmpPath, posterPath);
+      return true;
+    } catch {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup error
+      }
+      return false;
+    } finally {
+      inFlightPosterJobs.delete(posterPath);
+    }
+  })();
+
+  inFlightPosterJobs.set(posterPath, job);
+  return job;
 }
 
 function parseTimestampToSeconds(val: unknown): number {
@@ -471,6 +573,44 @@ async function startServer() {
     }
   });
 
+  // Public video first-frame poster thumbnail (generated once via ffmpeg and cached on disk)
+  app.get('/api/media/:filename/poster', async (req: Request, res: Response) => {
+    const filename = String(req.params.filename || '');
+    const fullPath = resolveSafeUploadPath(filename);
+    const posterPath = getPosterPathForMedia(filename);
+    if (!fullPath || !posterPath) {
+      res.status(400).json({ error: 'Invalid filename' });
+      return;
+    }
+
+    const ext = path.extname(filename).slice(1).toLowerCase();
+    const meta = EXT_TO_MIME[ext];
+    if (!meta || meta.kind !== 'video') {
+      res.status(404).json({ error: 'Not a video file' });
+      return;
+    }
+
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+
+    const ready = await ensureVideoPoster(fullPath, posterPath);
+    if (!ready) {
+      res.status(404).json({ error: 'Could not generate video thumbnail' });
+      return;
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.sendFile(posterPath, (err) => {
+      if (err && !res.headersSent) {
+        res.status(500).json({ error: 'Failed to serve poster image' });
+      }
+    });
+  });
+
   // Public media file delivery with automatic Range streaming support
   app.get('/api/media/:filename', (req: Request, res: Response) => {
     const filename = String(req.params.filename || '');
@@ -613,6 +753,12 @@ async function startServer() {
         }
         try {
           fs.renameSync(tempPath, finalPath);
+          if (resolvedKind === 'video') {
+            const posterPath = getPosterPathForMedia(storageFile);
+            if (posterPath) {
+              void ensureVideoPoster(finalPath, posterPath).catch(() => {});
+            }
+          }
           res.status(201).json({
             fileId,
             storageFile,
@@ -634,6 +780,7 @@ async function startServer() {
     const filename = String(req.params.filename || '');
     const fullPath = resolveSafeUploadPath(filename);
     const subPath = getSubtitlePathForMedia(filename);
+    const posterPath = getPosterPathForMedia(filename);
     if (!fullPath) {
       res.status(400).json({ error: 'Invalid filename' });
       return;
@@ -645,6 +792,9 @@ async function startServer() {
       }
       if (subPath && fs.existsSync(subPath)) {
         fs.unlinkSync(subPath);
+      }
+      if (posterPath && fs.existsSync(posterPath)) {
+        fs.unlinkSync(posterPath);
       }
       res.status(200).json({ deleted: true });
     } catch {

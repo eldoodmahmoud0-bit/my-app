@@ -47,6 +47,20 @@ service cloud.firestore {
         && url.matches('^/api/media/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$');
     }
 
+    function isValidAdImageFile(fileName) {
+      return fileName is string
+        && fileName.size() >= 5
+        && fileName.size() <= 100
+        && fileName.matches('^[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$');
+    }
+
+    function isValidAdImageUrl(url) {
+      return url is string
+        && url.size() >= 16
+        && url.size() <= 120
+        && url.matches('^/api/media/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$');
+    }
+
     function isValidOptionalDimension(val) {
       return val is int && val > 0 && val <= 32768;
     }
@@ -107,6 +121,40 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint for custom ads (no existing()/diff() calls)
+    function isValidAd(data) {
+      return data.keys().hasAll([
+          'title',
+          'imageStorageFile',
+          'imageUrl',
+          'active',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title',
+          'description',
+          'imageStorageFile',
+          'imageUrl',
+          'linkUrl',
+          'active',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && isValidAdImageFile(data.imageStorageFile)
+        && isValidAdImageUrl(data.imageUrl)
+        && data.imageUrl == '/api/media/' + data.imageStorageFile
+        && (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() >= 8 && data.linkUrl.size() <= 300 && data.linkUrl.matches('^https?://.+')))
+        && data.active is bool
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Public Gallery Media Collection ---
     // Visitors may read/list items where isPublic == true.
     // Only the verified owner may create, update, or delete items.
@@ -143,6 +191,40 @@ service cloud.firestore {
         );
 
       allow delete: if isOwner() && isValidId(mediaId);
+    }
+
+    // --- Sponsored Ads Collection ---
+    // Visitors may read/list only active ads.
+    // Only the verified owner may create, update, delete, or view inactive ads.
+    match /ads/{adId} {
+      allow get: if isValidId(adId) && (resource.data.active == true || isOwner());
+
+      allow list: if resource.data.active == true || isOwner();
+
+      allow create: if isOwner()
+        && isValidId(adId)
+        && isValidAd(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner()
+        && isValidId(adId)
+        && isValidAd(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().imageStorageFile == existing().imageStorageFile
+        && incoming().imageUrl == existing().imageUrl
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'description',
+          'linkUrl',
+          'active',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner() && isValidId(adId);
     }
   }
 }

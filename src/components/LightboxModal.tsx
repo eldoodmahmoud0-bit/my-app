@@ -10,6 +10,8 @@ import {
   Check,
   Subtitles,
   RotateCw,
+  ShieldAlert,
+  Play,
 } from 'lucide-react';
 import type { MediaItem } from '../types/media';
 import {
@@ -67,6 +69,7 @@ export function LightboxModal({
   >('idle');
   const [subError, setSubError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
+  const [showVideoIntro, setShowVideoIntro] = useState(item.kind === 'video');
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -75,7 +78,21 @@ export function LightboxModal({
     setIsEditingName(false);
     setDraftName(item.name);
     setCurrentTime(0);
-  }, [item.id, item.name]);
+    setShowVideoIntro(item.kind === 'video');
+  }, [item.id, item.kind, item.name]);
+
+  // Keep video paused while the advisory notice is shown
+  useEffect(() => {
+    if (item.kind !== 'video' || !showVideoIntro) return;
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+  }, [item.kind, showVideoIntro]);
+
+  const dismissIntroAndPlay = useCallback(() => {
+    setShowVideoIntro(false);
+    void videoRef.current?.play().catch(() => {});
+  }, []);
 
   const loadSubtitles = useCallback(
     async (force = false) => {
@@ -361,26 +378,93 @@ export function LightboxModal({
 
         <div className="animate-scale-in relative flex max-h-full max-w-full flex-col items-center justify-center">
           {item.kind === 'image' ? (
-            <img
-              key={item.id}
-              src={item.url}
-              alt={item.name}
-              referrerPolicy="no-referrer"
-              className="max-h-[76vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
-            />
-          ) : (
-            <div className="flex max-h-full w-full flex-col items-center justify-center gap-3">
-              <video
-                ref={videoRef}
+            <div className="relative">
+              <img
                 key={item.id}
                 src={item.url}
-                controls
-                autoPlay
-                playsInline
-                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                className="max-h-[62vh] max-w-[90vw] rounded-lg bg-black shadow-2xl sm:max-h-[66vh]"
+                alt={item.name}
+                referrerPolicy="no-referrer"
+                className="max-h-[76vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
               />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2.5 py-1 font-display text-xs font-bold text-white/80 backdrop-blur-sm"
+              >
+                <img
+                  src="/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp"
+                  alt=""
+                  className="h-4 w-4 rounded object-cover opacity-90"
+                />
+                <span>x مترجم</span>
+              </span>
+            </div>
+          ) : (
+            <div className="flex max-h-full w-full flex-col items-center justify-center gap-3">
+              <div className="relative max-w-[90vw] overflow-hidden rounded-lg bg-black shadow-2xl">
+                <video
+                  ref={videoRef}
+                  key={item.id}
+                  src={item.url}
+                  poster={`/api/media/${encodeURIComponent(item.storageFile)}/poster`}
+                  controls
+                  playsInline
+                  onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                  onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                  className="block max-h-[62vh] max-w-[90vw] bg-black sm:max-h-[66vh]"
+                />
+
+                {/* Persistent corner watermark inside video frame */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2.5 py-1 font-display text-xs font-bold text-white/80 backdrop-blur-sm"
+                >
+                  <img
+                    src="/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp"
+                    alt=""
+                    className="h-4 w-4 rounded object-cover opacity-90"
+                  />
+                  <span>x مترجم</span>
+                </span>
+
+                {/* Pre-video advisory guidance overlay shown at the start of every video */}
+                {showVideoIntro && (
+                  <div
+                    role="dialog"
+                    aria-label="إرشاد قبل بدء الفيديو"
+                    className="animate-fade-in absolute inset-0 z-20 flex items-center justify-center bg-canvas/88 p-4 backdrop-blur-sm sm:p-6"
+                  >
+                    <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-brand-red/40 bg-surface p-5 text-center shadow-2xl sm:p-6">
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-l from-brand-red via-accent to-brand-red"
+                      />
+                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-brand-red/15 text-brand-red-hover">
+                        <ShieldAlert className="h-6 w-6" aria-hidden="true" />
+                      </div>
+                      <h3 className="font-display text-lg font-extrabold text-white sm:text-xl">
+                        إرشاد قبل المشاهدة
+                      </h3>
+                      <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-base">
+                        هذه الفيديوهات فوق 18 سنة، لا يمكن لمن هم تحت 18 سنة مشاهدتها.
+                        <br />
+                        <span className="mt-1 inline-block font-bold text-ink">
+                          استمتع أثناء المشاهدة.
+                        </span>
+                      </p>
+                      <div className="mt-4 flex flex-col items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={dismissIntroAndPlay}
+                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-brand-red to-accent px-5 py-2.5 text-sm font-bold text-white shadow-lg transition-opacity hover:opacity-95 cursor-pointer"
+                        >
+                          <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                          <span>تشغيل الفيديو الآن</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Dedicated bold Arabic subtitle bar placed BELOW the video so nothing covers the image */}
               {subtitlesEnabled && (

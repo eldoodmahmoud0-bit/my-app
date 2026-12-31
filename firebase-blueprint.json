@@ -95,12 +95,81 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AdItem": {
+      "title": "AdItem",
+      "description": "Sponsored banner advertisement managed exclusively by the gallery owner and displayed publicly when active.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Short headline for the ad.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional short description text for the ad.",
+          "maxLength": 300
+        },
+        "imageStorageFile": {
+          "type": "string",
+          "description": "Server-generated safe filename for the uploaded ad image.",
+          "pattern": "^[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$",
+          "maxLength": 100
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Relative API URL serving the ad image binary.",
+          "pattern": "^/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$",
+          "maxLength": 120
+        },
+        "linkUrl": {
+          "type": "string",
+          "description": "Optional external destination URL starting with http:// or https://.",
+          "pattern": "^https?://.+",
+          "maxLength": 300
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the ad is visible to public visitors."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the gallery owner who created the ad.",
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the ad was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the ad was last updated."
+        }
+      },
+      "required": [
+        "title",
+        "imageStorageFile",
+        "imageUrl",
+        "active",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/media/{mediaId}": {
       "schema": { "$ref": "#/entities/MediaItem" },
       "description": "Publicly readable gallery media metadata. Create, update, and delete restricted strictly to the verified gallery owner."
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/AdItem" },
+      "description": "Publicly readable active sponsor ads. Create, update, and delete restricted strictly to the verified gallery owner."
     }
   }
 }

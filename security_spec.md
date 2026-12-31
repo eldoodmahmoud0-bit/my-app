@@ -20,3 +20,11 @@
 10. **Immutable Field Mutation**: Owner attempts to update `storageFile`, `mediaUrl`, `size`, or `ownerId` on an existing doc.
 11. **Value Poisoning on Update**: Owner sends `{ favorite: "yes", updatedAt: request.time }` (wrong type for boolean `favorite`).
 12. **Visitor Delete / Unscoped List**: Visitor attempts to delete `/media/abc123` or list non-public documents (`isPublic == false`).
+
+## Custom Ads (`/ads/{adId}`) Invariants
+- Only the verified owner (`eldoodmahmoud0@gmail.com`, `email_verified == true`) may create, update, delete, or read inactive (`active == false`) ads.
+- Visitors may only `get`/`list` ads where `active == true`.
+- `imageUrl` must strictly equal `'/api/media/' + imageStorageFile` (safe uploaded image extensions only; no arbitrary URLs or base64 blobs).
+- Optional `linkUrl` (when provided) must match `^https?://.+` and be <= 300 chars (blocks `javascript:` XSS URIs).
+- `ownerId`, `createdAt`, `imageStorageFile`, and `imageUrl` are immutable after creation; `updatedAt` must equal `request.time`.
+

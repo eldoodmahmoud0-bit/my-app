@@ -31,6 +31,10 @@ export function MediaCard({
   onDelete,
 }: MediaCardProps) {
   const [hasError, setHasError] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+
+  const videoPosterUrl =
+    item.kind === 'video' ? `/api/media/${encodeURIComponent(item.storageFile)}/poster` : '';
 
   const ext = formatFileExtension(item.mimeType, item.originalName);
   const durationLabel = item.kind === 'video' ? formatDuration(item.duration) : '';
@@ -90,18 +94,33 @@ export function MediaCard({
           />
         ) : (
           <div className={`relative w-full ${layout === 'grid' ? 'h-full' : ''}`}>
-            <video
-              src={item.url}
-              preload="metadata"
-              muted
-              playsInline
-              onError={() => setHasError(true)}
-              className={`w-full transition-transform duration-300 ease-out group-hover:scale-[1.02] ${
-                layout === 'grid'
-                  ? 'h-full object-cover'
-                  : 'block h-auto max-h-[520px] object-cover'
-              }`}
-            />
+            {!posterFailed ? (
+              <img
+                src={videoPosterUrl}
+                alt={item.name}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                onError={() => setPosterFailed(true)}
+                className={`w-full transition-transform duration-300 ease-out group-hover:scale-[1.03] ${
+                  layout === 'grid'
+                    ? 'h-full object-cover'
+                    : 'block h-auto max-h-[520px] object-cover'
+                }`}
+              />
+            ) : (
+              <video
+                src={`${item.url}#t=0.1`}
+                preload="metadata"
+                muted
+                playsInline
+                onError={() => setHasError(true)}
+                className={`w-full transition-transform duration-300 ease-out group-hover:scale-[1.02] ${
+                  layout === 'grid'
+                    ? 'h-full object-cover'
+                    : 'block h-auto max-h-[520px] object-cover'
+                }`}
+              />
+            )}
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-transform duration-200 group-hover:scale-105">
@@ -114,6 +133,21 @@ export function MediaCard({
               </span>
             )}
           </div>
+        )}
+
+        {/* Subtle brand watermark on every image & video */}
+        {!hasError && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute bottom-2 right-2.5 inline-flex items-center gap-1 rounded bg-black/45 px-1.5 py-0.5 font-display text-[11px] font-bold tracking-tight text-white/75 backdrop-blur-[2px]"
+          >
+            <img
+              src="/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp"
+              alt=""
+              className="h-3 w-3 rounded-[3px] object-cover opacity-85"
+            />
+            <span>x مترجم</span>
+          </span>
         )}
       </button>
 
