@@ -1,0 +1,6 @@
+{
+  "name": "معرض الصور والفيديوهات",
+  "description": "معرض وسائط عربي حديث لرفع الصور والفيديوهات وتنظيمها ومعاينتها وحفظها محليًا في المتصفح.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
