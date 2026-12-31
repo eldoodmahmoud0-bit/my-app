@@ -148,7 +148,7 @@ export function SponsorBanner({
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-brand-red/50 bg-brand-red/20 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-brand-red/35 cursor-pointer"
             >
               <Megaphone className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>إدارة الإعلانات</span>
+              <span>إدارة التطبيق</span>
             </button>
           )}
           <button

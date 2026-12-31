@@ -101,7 +101,7 @@ export function UploadZone({
                 </div>
               ) : (
                 <p className="text-xs text-ink-muted truncate">
-                  JPG · PNG · WebP · GIF · MP4 · WebM · MOV (حتى 100 م.ب للملف)
+                  يمكنك اختيار عدة صور وفيديوهات معًا · JPG · PNG · WebP · MP4 · WebM · MOV (حتى 100 م.ب للملف)
                 </p>
               )}
             </div>
@@ -170,12 +170,12 @@ export function UploadZone({
             height="48"
             rx="10"
             fill="#1e2233"
-            stroke={isDragOver ? '#7c5cf6' : '#434b6b'}
+            stroke={isDragOver ? '#3b82f6' : '#2f436b'}
             strokeWidth="1.5"
           />
-          <circle cx="42" cy="39" r="5" fill="#7c5cf6" fillOpacity="0.85" />
-          <path d="M31 61L45.5 46.5L56 56L65 48.5L81 61H31Z" fill="#2d344e" />
-          <path d="M66 35L74 39.5L66 44V35Z" fill="#eef0f7" fillOpacity="0.85" />
+          <circle cx="42" cy="39" r="5" fill="#2563eb" fillOpacity="0.9" />
+          <path d="M31 61L45.5 46.5L56 56L65 48.5L81 61H31Z" fill="#1e2f4f" />
+          <path d="M66 35L74 39.5L66 44V35Z" fill="#dc2626" fillOpacity="0.9" />
         </svg>
       </div>
 

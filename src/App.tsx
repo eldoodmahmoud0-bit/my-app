@@ -40,11 +40,17 @@ import { Header } from './components/Header';
 import { OfflineBanner } from './components/OfflineBanner';
 import { SponsorBanner } from './components/SponsorBanner';
 import { AdsManagerModal } from './components/AdsManagerModal';
+import { EntryWarningModal } from './components/EntryWarningModal';
 import {
   subscribeAllAds,
   subscribePublicAds,
   type AdItem,
 } from './services/adsStore';
+import {
+  DEFAULT_LOGO_URL,
+  subscribeSiteLogo,
+  type SiteLogoSettings,
+} from './services/siteSettingsStore';
 import { UploadZone } from './components/UploadZone';
 import { Toolbar } from './components/Toolbar';
 import { MediaCard } from './components/MediaCard';
@@ -112,7 +118,25 @@ export default function App() {
   } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [ads, setAds] = useState<AdItem[]>([]);
-  const [showAdsManager, setShowAdsManager] = useState(false);
+  const [logoSettings, setLogoSettings] = useState<SiteLogoSettings | null>(null);
+  const [managerTab, setManagerTab] = useState<'ads' | 'logo' | null>(null);
+  const [warningAccepted, setWarningAccepted] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('x_translator_18_accepted') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const activeLogoUrl = logoSettings?.logoUrl || DEFAULT_LOGO_URL;
+
+  const handleAcceptWarning = useCallback(() => {
+    setWarningAccepted(true);
+    try {
+      window.sessionStorage.setItem('x_translator_18_accepted', '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -155,12 +179,32 @@ export default function App() {
     if (!isOwner) {
       setSelectMode(false);
       setSelectedIds(new Set());
-      setShowAdsManager(false);
+      setManagerTab(null);
       if (activeFilter === 'favorites') {
         setActiveFilter('all');
       }
     }
   }, [activeFilter, isOwner]);
+
+  // Subscribe to public site logo setting (works for visitors & owner)
+  useEffect(() => {
+    if (!authReady) return;
+    return subscribeSiteLogo(
+      (settings) => setLogoSettings(settings),
+      () => {}
+    );
+  }, [authReady]);
+
+  // Sync browser tab favicon & Apple touch icon when custom logo changes
+  useEffect(() => {
+    if (!logoSettings?.logoUrl) return;
+    const iconLinks = document.querySelectorAll<HTMLLinkElement>(
+      'link[rel="icon"], link[rel="apple-touch-icon"]'
+    );
+    iconLinks.forEach((el) => {
+      el.href = logoSettings.logoUrl;
+    });
+  }, [logoSettings?.logoUrl]);
 
   // Subscribe to custom sponsor ads (owner sees all, visitors see active only)
   useEffect(() => {
@@ -753,11 +797,16 @@ export default function App() {
         />
       )}
 
+      {!warningAccepted && (
+        <EntryWarningModal logoUrl={activeLogoUrl} onAccept={handleAcceptWarning} />
+      )}
+
       <Header
         activeFilter={activeFilter}
         onFilterChange={setActiveFilter}
         isOwner={isOwner}
         isSigningIn={isSigningIn}
+        logoUrl={activeLogoUrl}
         onUploadClick={openFilePicker}
         onSignInClick={() => {
           void handleSignIn();
@@ -790,7 +839,7 @@ export default function App() {
         <SponsorBanner
           customAds={ads}
           isOwner={isOwner}
-          onManageAds={() => setShowAdsManager(true)}
+          onManageAds={() => setManagerTab('ads')}
         />
 
         {isLoading ? (
@@ -942,6 +991,7 @@ export default function App() {
                     isCached={cachedUrls.has(item.mediaUrl)}
                     selected={selectedIds.has(item.id)}
                     selectMode={selectMode}
+                    logoUrl={activeLogoUrl}
                     onOpen={(clicked) => setLightboxId(clicked.id)}
                     onToggleSelect={handleToggleSelect}
                     onToggleFavorite={(id) => {
@@ -965,6 +1015,7 @@ export default function App() {
                     isCached={cachedUrls.has(item.mediaUrl)}
                     selected={selectedIds.has(item.id)}
                     selectMode={selectMode}
+                    logoUrl={activeLogoUrl}
                     onOpen={(clicked) => setLightboxId(clicked.id)}
                     onToggleSelect={handleToggleSelect}
                     onToggleFavorite={(id) => {
@@ -993,13 +1044,22 @@ export default function App() {
 
           <div className="flex items-center gap-5">
             {isOwner && (
-              <button
-                type="button"
-                onClick={() => setShowAdsManager(true)}
-                className="text-ink-muted underline-offset-4 transition-colors hover:text-accent-hover hover:underline cursor-pointer"
-              >
-                إدارة الإعلانات
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setManagerTab('ads')}
+                  className="text-ink-muted underline-offset-4 transition-colors hover:text-accent-hover hover:underline cursor-pointer"
+                >
+                  إدارة الإعلانات
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManagerTab('logo')}
+                  className="text-ink-muted underline-offset-4 transition-colors hover:text-brand-red-hover hover:underline cursor-pointer"
+                >
+                  تغيير اللوجو
+                </button>
+              </>
             )}
             {isOwner && items.length > 0 && (
               <button
@@ -1050,6 +1110,7 @@ export default function App() {
           isCached={cachedUrls.has(activeLightboxItem.mediaUrl)}
           currentIndex={lightboxIndex}
           totalCount={filteredItems.length}
+          logoUrl={activeLogoUrl}
           onClose={() => setLightboxId(null)}
           onPrev={handlePrevLightbox}
           onNext={handleNextLightbox}
@@ -1093,10 +1154,12 @@ export default function App() {
         onCancel={() => setConfirmState(null)}
       />
 
-      {isOwner && showAdsManager && (
+      {isOwner && managerTab !== null && (
         <AdsManagerModal
           ads={ads}
-          onClose={() => setShowAdsManager(false)}
+          logoSettings={logoSettings}
+          initialTab={managerTab}
+          onClose={() => setManagerTab(null)}
           onNotify={(msg) => showToast(msg)}
         />
       )}

@@ -27,12 +27,15 @@ import {
   getDimensionsLabel,
 } from '../utils/format';
 
+import { DEFAULT_LOGO_URL } from '../services/siteSettingsStore';
+
 interface LightboxModalProps {
   item: MediaItem;
   isOwner: boolean;
   isCached: boolean;
   currentIndex: number;
   totalCount: number;
+  logoUrl?: string;
   onClose: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -48,6 +51,7 @@ export function LightboxModal({
   isCached,
   currentIndex,
   totalCount,
+  logoUrl,
   onClose,
   onPrev,
   onNext,
@@ -391,7 +395,7 @@ export function LightboxModal({
                 className="pointer-events-none select-none absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2.5 py-1 font-display text-xs font-bold text-white/80 backdrop-blur-sm"
               >
                 <img
-                  src="/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp"
+                  src={logoUrl || DEFAULT_LOGO_URL}
                   alt=""
                   className="h-4 w-4 rounded object-cover opacity-90"
                 />
@@ -419,7 +423,7 @@ export function LightboxModal({
                   className="pointer-events-none select-none absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2.5 py-1 font-display text-xs font-bold text-white/80 backdrop-blur-sm"
                 >
                   <img
-                    src="/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp"
+                    src={logoUrl || DEFAULT_LOGO_URL}
                     alt=""
                     className="h-4 w-4 rounded object-cover opacity-90"
                   />

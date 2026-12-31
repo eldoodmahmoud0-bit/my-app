@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Play, Heart, Trash2, Check, ImageOff, Film, Download } from 'lucide-react';
 import type { MediaItem } from '../types/media';
 import { formatDuration, formatFileExtension, formatFileSize } from '../utils/format';
+import { DEFAULT_LOGO_URL } from '../services/siteSettingsStore';
 
 interface MediaCardProps {
   item: MediaItem;
@@ -10,6 +11,7 @@ interface MediaCardProps {
   isCached: boolean;
   selected: boolean;
   selectMode: boolean;
+  logoUrl?: string;
   onOpen: (item: MediaItem) => void;
   onToggleSelect: (id: string) => void;
   onToggleFavorite: (id: string) => void;
@@ -24,6 +26,7 @@ export function MediaCard({
   isCached,
   selected,
   selectMode,
+  logoUrl,
   onOpen,
   onToggleSelect,
   onToggleFavorite,
@@ -142,7 +145,7 @@ export function MediaCard({
             className="pointer-events-none select-none absolute bottom-2 right-2.5 inline-flex items-center gap-1 rounded bg-black/45 px-1.5 py-0.5 font-display text-[11px] font-bold tracking-tight text-white/75 backdrop-blur-[2px]"
           >
             <img
-              src="/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp"
+              src={logoUrl || DEFAULT_LOGO_URL}
               alt=""
               className="h-3 w-3 rounded-[3px] object-cover opacity-85"
             />

@@ -28,3 +28,10 @@
 - Optional `linkUrl` (when provided) must match `^https?://.+` and be <= 300 chars (blocks `javascript:` XSS URIs).
 - `ownerId`, `createdAt`, `imageStorageFile`, and `imageUrl` are immutable after creation; `updatedAt` must equal `request.time`.
 
+## Site Settings (`/settings/site`) Invariants
+- Only document ID `site` is readable (`get`) publicly; `list` is disabled.
+- Only the verified owner (`eldoodmahmoud0@gmail.com`, `email_verified == true`) may create, update, or delete `/settings/site`.
+- `logoUrl` must strictly equal `'/api/media/' + logoStorageFile` (safe uploaded image extensions only; no arbitrary URLs or base64 blobs).
+- `ownerId` must equal `request.auth.uid` and `updatedAt` must equal `request.time`.
+
+

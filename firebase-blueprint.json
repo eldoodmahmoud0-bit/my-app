@@ -160,6 +160,42 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Public site appearance settings (custom logo) managed exclusively by the gallery owner.",
+      "type": "object",
+      "properties": {
+        "logoStorageFile": {
+          "type": "string",
+          "description": "Server-generated safe filename for the uploaded custom logo image.",
+          "pattern": "^[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$",
+          "maxLength": 100
+        },
+        "logoUrl": {
+          "type": "string",
+          "description": "Relative API URL serving the custom logo image.",
+          "pattern": "^/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$",
+          "maxLength": 120
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the gallery owner who last updated the logo.",
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the settings were last updated."
+        }
+      },
+      "required": [
+        "logoStorageFile",
+        "logoUrl",
+        "ownerId",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -170,6 +206,10 @@
     "/ads/{adId}": {
       "schema": { "$ref": "#/entities/AdItem" },
       "description": "Publicly readable active sponsor ads. Create, update, and delete restricted strictly to the verified gallery owner."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Publicly readable site settings document ('site') for the custom logo. Write restricted strictly to the verified gallery owner."
     }
   }
 }

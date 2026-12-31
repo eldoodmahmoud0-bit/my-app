@@ -1,11 +1,13 @@
 import { Upload, LogIn } from 'lucide-react';
 import type { MediaFilter } from '../types/media';
+import { DEFAULT_LOGO_URL } from '../services/siteSettingsStore';
 
 interface HeaderProps {
   activeFilter: MediaFilter;
   onFilterChange: (filter: MediaFilter) => void;
   isOwner: boolean;
   isSigningIn: boolean;
+  logoUrl?: string;
   onUploadClick: () => void;
   onSignInClick: () => void;
 }
@@ -15,6 +17,7 @@ export function Header({
   onFilterChange,
   isOwner,
   isSigningIn,
+  logoUrl,
   onUploadClick,
   onSignInClick,
 }: HeaderProps) {
@@ -45,7 +48,7 @@ export function Header({
           className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-ink whitespace-nowrap shrink-0 transition-colors hover:text-white cursor-pointer"
         >
           <img
-            src="/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp"
+            src={logoUrl || DEFAULT_LOGO_URL}
             alt="شعار x مترجم"
             className="h-8 w-8 rounded-lg object-cover ring-1 ring-border-subtle shrink-0"
           />

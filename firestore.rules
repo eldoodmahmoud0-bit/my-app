@@ -155,6 +155,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint for public site logo settings (no existing()/diff() calls)
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+          'logoStorageFile',
+          'logoUrl',
+          'ownerId',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'logoStorageFile',
+          'logoUrl',
+          'ownerId',
+          'updatedAt'
+        ])
+        && isValidAdImageFile(data.logoStorageFile)
+        && isValidAdImageUrl(data.logoUrl)
+        && data.logoUrl == '/api/media/' + data.logoStorageFile
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.updatedAt is timestamp;
+    }
+
     // --- Public Gallery Media Collection ---
     // Visitors may read/list items where isPublic == true.
     // Only the verified owner may create, update, or delete items.
@@ -225,6 +246,37 @@ service cloud.firestore {
         ]);
 
       allow delete: if isOwner() && isValidId(adId);
+    }
+
+    // --- Site Appearance Settings (Custom Logo) ---
+    // Only document 'site' is publicly readable via get; list is disallowed.
+    // Only the verified owner may update or reset the logo.
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'site';
+
+      allow list: if false;
+
+      allow create: if isOwner()
+        && isValidId(settingId)
+        && settingId == 'site'
+        && isValidSiteSettings(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner()
+        && isValidId(settingId)
+        && settingId == 'site'
+        && isValidSiteSettings(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'logoStorageFile',
+          'logoUrl',
+          'ownerId',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner() && isValidId(settingId) && settingId == 'site';
     }
   }
 }
