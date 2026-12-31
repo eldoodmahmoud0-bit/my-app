@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   ChevronRight,
@@ -8,8 +8,15 @@ import {
   Trash2,
   Pencil,
   Check,
+  Subtitles,
+  RotateCw,
 } from 'lucide-react';
 import type { MediaItem } from '../types/media';
+import {
+  fetchOrGenerateArabicSubtitles,
+  loadLocalSubtitles,
+  type SubtitleCue,
+} from '../services/subtitleService';
 import {
   formatDateArabic,
   formatDuration,
@@ -20,6 +27,8 @@ import {
 
 interface LightboxModalProps {
   item: MediaItem;
+  isOwner: boolean;
+  isCached: boolean;
   currentIndex: number;
   totalCount: number;
   onClose: () => void;
@@ -33,6 +42,8 @@ interface LightboxModalProps {
 
 export function LightboxModal({
   item,
+  isOwner,
+  isCached,
   currentIndex,
   totalCount,
   onClose,
@@ -46,10 +57,84 @@ export function LightboxModal({
   const [isEditingName, setIsEditingName] = useState(false);
   const [draftName, setDraftName] = useState(item.name);
 
+  // Automatic Arabic subtitles state (enabled by default for videos)
+  const [subtitlesEnabled, setSubtitlesEnabled] = useState(true);
+  const [cues, setCues] = useState<SubtitleCue[]>(() =>
+    item.kind === 'video' ? loadLocalSubtitles(item.storageFile) ?? [] : []
+  );
+  const [subStatus, setSubStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'empty' | 'error'
+  >('idle');
+  const [subError, setSubError] = useState<string | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     setIsEditingName(false);
     setDraftName(item.name);
+    setCurrentTime(0);
   }, [item.id, item.name]);
+
+  const loadSubtitles = useCallback(
+    async (force = false) => {
+      if (item.kind !== 'video') return;
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      if (!force) {
+        const instant = loadLocalSubtitles(item.storageFile);
+        if (instant) {
+          setCues(instant);
+          setSubStatus(instant.length > 0 ? 'ready' : 'empty');
+          setSubError(null);
+          return;
+        }
+      }
+
+      setSubStatus('loading');
+      setSubError(null);
+
+      try {
+        const result = await fetchOrGenerateArabicSubtitles(item.storageFile, {
+          force,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setCues(result.cues);
+        setSubStatus(result.cues.length > 0 ? 'ready' : 'empty');
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (controller.signal.aborted) return;
+        setSubError(
+          err instanceof Error ? err.message : 'تعذّر ترجمة الفيديو للعربية.'
+        );
+        setSubStatus('error');
+      }
+    },
+    [item.kind, item.storageFile]
+  );
+
+  // Immediately start fetching/generating Arabic subtitles when opening any video
+  useEffect(() => {
+    if (item.kind !== 'video') {
+      setCues([]);
+      setSubStatus('idle');
+      setSubError(null);
+      return;
+    }
+
+    if (subtitlesEnabled) {
+      void loadSubtitles(false);
+    }
+
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [item.id, item.kind, loadSubtitles, subtitlesEnabled]);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -65,7 +150,6 @@ export function LightboxModal({
       }
 
       if (e.key === 'Escape') onClose();
-      // In RTL, ArrowRight moves back to previous item and ArrowLeft advances to next item
       if (e.key === 'ArrowRight' && totalCount > 1) onPrev();
       if (e.key === 'ArrowLeft' && totalCount > 1) onNext();
     };
@@ -87,6 +171,15 @@ export function LightboxModal({
     setIsEditingName(false);
   };
 
+  // Find active bold Arabic cue synced to video currentTime
+  const activeCueText = useMemo(() => {
+    if (!subtitlesEnabled || cues.length === 0) return '';
+    const match = cues.find(
+      (cue) => currentTime >= cue.start && currentTime <= cue.end + 0.15
+    );
+    return match?.text ?? '';
+  }, [cues, currentTime, subtitlesEnabled]);
+
   const ext = formatFileExtension(item.mimeType, item.originalName);
   const dims = getDimensionsLabel(item.width, item.height);
   const durationLabel = item.kind === 'video' ? formatDuration(item.duration) : '';
@@ -101,7 +194,7 @@ export function LightboxModal({
       {/* Top Action Bar */}
       <div className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3 min-w-0 flex-1">
-          {isEditingName ? (
+          {isOwner && isEditingName ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -114,6 +207,7 @@ export function LightboxModal({
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
                 autoFocus
+                maxLength={160}
                 aria-label="اسم الملف الجديد"
                 className="h-9 flex-1 min-w-0 rounded-md border border-accent bg-surface px-3 text-sm text-ink focus:outline-none"
               />
@@ -141,37 +235,76 @@ export function LightboxModal({
               <h2 className="truncate font-display text-base font-semibold text-ink sm:text-lg">
                 {item.name}
               </h2>
-              <button
-                type="button"
-                onClick={() => setIsEditingName(true)}
-                aria-label="تعديل اسم الملف"
-                title="إعادة التسمية"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-subtle transition-colors hover:bg-white/10 hover:text-ink cursor-pointer"
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setIsEditingName(true)}
+                  aria-label="تعديل اسم الملف"
+                  title="إعادة التسمية"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-subtle transition-colors hover:bg-white/10 hover:text-ink cursor-pointer"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => onToggleFavorite(item.id)}
-            aria-label={item.favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
-            aria-pressed={item.favorite}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors cursor-pointer ${
-              item.favorite
-                ? 'bg-accent-soft text-accent-hover'
-                : 'text-ink-muted hover:bg-white/10 hover:text-ink'
-            }`}
-          >
-            <Heart
-              className={`h-4 w-4 ${item.favorite ? 'fill-current' : ''}`}
-              aria-hidden="true"
-            />
-            <span className="hidden sm:inline">مفضلة</span>
-          </button>
+          {item.kind === 'video' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSubtitlesEnabled((prev) => !prev)}
+                aria-pressed={subtitlesEnabled}
+                aria-label={
+                  subtitlesEnabled ? 'إخفاء الترجمة العربية' : 'إظهار الترجمة العربية'
+                }
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                  subtitlesEnabled
+                    ? 'bg-accent-soft text-accent-hover'
+                    : 'text-ink-muted hover:bg-white/10 hover:text-ink'
+                }`}
+              >
+                <Subtitles className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">ترجمة عربي</span>
+              </button>
+              {isOwner && subStatus !== 'loading' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubtitlesEnabled(true);
+                    void loadSubtitles(true);
+                  }}
+                  aria-label="إعادة ترجمة الفيديو"
+                  title="إعادة الترجمة"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-white/10 hover:text-ink cursor-pointer"
+                >
+                  <RotateCw className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </>
+          )}
+
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(item.id)}
+              aria-label={item.favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+              aria-pressed={item.favorite}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors cursor-pointer ${
+                item.favorite
+                  ? 'bg-accent-soft text-accent-hover'
+                  : 'text-ink-muted hover:bg-white/10 hover:text-ink'
+              }`}
+            >
+              <Heart
+                className={`h-4 w-4 ${item.favorite ? 'fill-current' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">مفضلة</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -183,15 +316,17 @@ export function LightboxModal({
             <span className="hidden sm:inline">تنزيل</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onDelete(item)}
-            aria-label="حذف الملف"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm text-ink-muted transition-colors hover:bg-danger/20 hover:text-danger cursor-pointer"
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">حذف</span>
-          </button>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => onDelete(item)}
+              aria-label="حذف الملف"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm text-ink-muted transition-colors hover:bg-danger/20 hover:text-danger cursor-pointer"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">حذف</span>
+            </button>
+          )}
 
           <span aria-hidden="true" className="mx-1 h-5 w-px bg-white/10" />
 
@@ -224,7 +359,7 @@ export function LightboxModal({
           </button>
         )}
 
-        <div className="animate-scale-in flex max-h-full max-w-full items-center justify-center">
+        <div className="animate-scale-in relative flex max-h-full max-w-full items-center justify-center">
           {item.kind === 'image' ? (
             <img
               key={item.id}
@@ -234,14 +369,59 @@ export function LightboxModal({
               className="max-h-[76vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
             />
           ) : (
-            <video
-              key={item.id}
-              src={item.url}
-              controls
-              autoPlay
-              playsInline
-              className="max-h-[76vh] max-w-[90vw] rounded-lg bg-black shadow-2xl"
-            />
+            <div className="relative flex items-center justify-center">
+              <video
+                ref={videoRef}
+                key={item.id}
+                src={item.url}
+                controls
+                autoPlay
+                playsInline
+                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                className="max-h-[76vh] max-w-[90vw] rounded-lg bg-black shadow-2xl"
+              />
+
+              {/* Bold, high-contrast Arabic subtitles overlay synced to video bottom */}
+              {subtitlesEnabled && (
+                <div className="pointer-events-none absolute inset-x-4 bottom-14 z-10 flex justify-center sm:inset-x-8 sm:bottom-16">
+                  {activeCueText ? (
+                    <p
+                      dir="rtl"
+                      className="max-w-3xl rounded-xl bg-black/85 px-5 py-2.5 text-center font-display text-lg font-extrabold leading-snug text-white shadow-2xl sm:px-6 sm:py-3 sm:text-2xl lg:text-[1.75rem]"
+                      style={{
+                        textShadow: '0 2px 6px rgba(0,0,0,0.95)',
+                      }}
+                    >
+                      {activeCueText}
+                    </p>
+                  ) : subStatus === 'loading' ? (
+                    <p
+                      dir="rtl"
+                      className="rounded-lg bg-black/75 px-4 py-2 text-center font-display text-sm font-bold text-white/95 backdrop-blur-sm sm:text-base"
+                    >
+                      جارٍ ترجمة الفيديو إلى العربية تلقائيًا...
+                    </p>
+                  ) : subStatus === 'error' && subError ? (
+                    <div
+                      dir="rtl"
+                      className="pointer-events-auto flex flex-wrap items-center justify-center gap-3 rounded-lg bg-black/85 px-4 py-2 text-xs font-medium text-[#ffb4b4] sm:text-sm"
+                    >
+                      <span>{subError}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void loadSubtitles(false);
+                        }}
+                        className="rounded bg-accent px-2.5 py-1 text-xs font-bold text-white hover:bg-accent-hover cursor-pointer"
+                      >
+                        إعادة المحاولة
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
           )}
         </div>
 
@@ -257,7 +437,7 @@ export function LightboxModal({
         )}
       </div>
 
-      {/* Bottom Metadata Strip (unboxed text separated by typographic middots) */}
+      {/* Bottom Metadata Strip */}
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-white/10 px-4 py-3 text-xs text-ink-muted tabular-nums sm:px-6">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span>{item.kind === 'video' ? 'فيديو' : 'صورة'}</span>
@@ -289,6 +469,22 @@ export function LightboxModal({
             ·
           </span>
           <span>{formatDateArabic(item.createdAt)}</span>
+          {isCached && (
+            <>
+              <span aria-hidden="true" className="text-white/25">
+                ·
+              </span>
+              <span>محفوظ بدون نت</span>
+            </>
+          )}
+          {item.kind === 'video' && subStatus === 'ready' && (
+            <>
+              <span aria-hidden="true" className="text-white/25">
+                ·
+              </span>
+              <span>ترجمة عربية جاهزة</span>
+            </>
+          )}
         </div>
 
         <div className="font-mono text-ink-subtle">

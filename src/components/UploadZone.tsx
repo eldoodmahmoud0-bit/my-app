@@ -1,10 +1,14 @@
 import { useState, type DragEvent } from 'react';
 import { Upload, FolderOpen } from 'lucide-react';
+import { formatFileSize } from '../utils/format';
 
 interface UploadZoneProps {
   compact: boolean;
   isUploading: boolean;
   uploadCount: number;
+  uploadDone: number;
+  uploadPercent: number;
+  uploadSpeedBps: number;
   onFilesSelected: (files: FileList | File[]) => void;
   onOpenPicker: () => void;
 }
@@ -13,6 +17,9 @@ export function UploadZone({
   compact,
   isUploading,
   uploadCount,
+  uploadDone,
+  uploadPercent,
+  uploadSpeedBps,
   onFilesSelected,
   onOpenPicker,
 }: UploadZoneProps) {
@@ -40,46 +47,75 @@ export function UploadZone({
     }
   };
 
+  const speedText = uploadSpeedBps > 0 ? `${formatFileSize(uploadSpeedBps)}/ث` : '';
+
+  const uploadLabel =
+    uploadCount > 1
+      ? `جارٍ رفع ${uploadDone} من ${uploadCount} ملف — ${uploadPercent}%`
+      : `جارٍ رفع الملف — ${uploadPercent}%`;
+
   if (compact) {
     return (
       <div
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`flex flex-col gap-3 rounded-xl border border-dashed px-5 py-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+        className={`rounded-xl border border-dashed px-5 py-4 transition-colors ${
           isDragOver
             ? 'border-accent bg-accent-soft'
             : 'border-border-strong bg-surface/60 hover:border-ink-subtle'
         }`}
       >
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors ${
-              isDragOver ? 'bg-accent text-white' : 'bg-surface-elevated text-ink-muted'
-            }`}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                isDragOver || isUploading
+                  ? 'bg-accent text-white'
+                  : 'bg-surface-elevated text-ink-muted'
+              }`}
+            >
+              <Upload className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 text-sm font-medium text-ink">
+                <span className="truncate">
+                  {isUploading
+                    ? uploadLabel
+                    : 'اسحب الصور أو الفيديوهات وأفلتها هنا لنشرها لجميع الزوار'}
+                </span>
+                {isUploading && speedText && (
+                  <span className="font-mono text-xs text-ink-muted tabular-nums">
+                    · {speedText}
+                  </span>
+                )}
+              </div>
+              {isUploading ? (
+                <div className="mt-2 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-surface-elevated">
+                  <div
+                    className="h-full origin-right rounded-full bg-accent transition-transform duration-150 ease-out"
+                    style={{
+                      transform: `scaleX(${Math.max(0.02, Math.min(1, uploadPercent / 100))})`,
+                    }}
+                  />
+                </div>
+              ) : (
+                <p className="text-xs text-ink-muted truncate">
+                  JPG · PNG · WebP · GIF · MP4 · WebM · MOV (حتى 100 م.ب للملف)
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenPicker}
+            disabled={isUploading}
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg border border-border-strong bg-surface-elevated px-4 py-2 text-sm font-medium text-ink whitespace-nowrap transition-colors hover:border-ink-subtle hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
           >
-            <Upload className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-ink truncate">
-              {isUploading
-                ? `جارٍ إضافة ${uploadCount} ملف إلى المعرض...`
-                : 'اسحب الصور أو الفيديوهات وأفلتها هنا للإضافة السريعة'}
-            </p>
-            <p className="text-xs text-ink-muted truncate">
-              JPG · PNG · WebP · GIF · MP4 · WebM · MOV
-            </p>
-          </div>
+            <FolderOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>اختيار من الجهاز</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onOpenPicker}
-          disabled={isUploading}
-          className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg border border-border-strong bg-surface-elevated px-4 py-2 text-sm font-medium text-ink whitespace-nowrap transition-colors hover:border-ink-subtle hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
-        >
-          <FolderOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>اختيار من الجهاز</span>
-        </button>
       </div>
     );
   }
@@ -96,7 +132,6 @@ export function UploadZone({
           : 'border-border-strong bg-surface/70 hover:border-ink-subtle'
       }`}
     >
-      {/* Minimalist layered media frame mark (custom SVG, zero external images) */}
       <div className="mb-8 flex items-center justify-center" aria-hidden="true">
         <svg
           width="112"
@@ -139,27 +174,36 @@ export function UploadZone({
             strokeWidth="1.5"
           />
           <circle cx="42" cy="39" r="5" fill="#7c5cf6" fillOpacity="0.85" />
-          <path
-            d="M31 61L45.5 46.5L56 56L65 48.5L81 61H31Z"
-            fill="#2d344e"
-          />
-          <path
-            d="M66 35L74 39.5L66 44V35Z"
-            fill="#eef0f7"
-            fillOpacity="0.85"
-          />
+          <path d="M31 61L45.5 46.5L56 56L65 48.5L81 61H31Z" fill="#2d344e" />
+          <path d="M66 35L74 39.5L66 44V35Z" fill="#eef0f7" fillOpacity="0.85" />
         </svg>
       </div>
 
       <h1 className="font-display text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-        {isUploading
-          ? `جارٍ حفظ ${uploadCount} ملف...`
-          : 'ارفع صورك وفيديوهاتك في مكان واحد'}
+        {isUploading ? uploadLabel : 'ارفع صورك وفيديوهاتك للعرض العام'}
       </h1>
 
-      <p className="mt-4 max-w-md text-base leading-relaxed text-ink-muted">
-        اسحب ملفاتك وأفلتها هنا مباشرة أو اخترها من جهازك. تُحفظ الوسائط محليًا داخل المتصفح لتعود إليها في أي وقت.
-      </p>
+      {isUploading ? (
+        <div className="mt-6 w-full max-w-sm space-y-2">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-surface-elevated">
+            <div
+              className="h-full origin-right rounded-full bg-accent transition-transform duration-150 ease-out"
+              style={{
+                transform: `scaleX(${Math.max(0.02, Math.min(1, uploadPercent / 100))})`,
+              }}
+            />
+          </div>
+          {speedText && (
+            <p className="font-mono text-xs text-ink-muted tabular-nums">
+              {speedText}
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="mt-4 max-w-md text-base leading-relaxed text-ink-muted">
+          أنت وحدك من يرفع الملفات ويحذفها. يمكن لأي زائر تصفح الصور والفيديوهات فورًا وحتى بدون إنترنت بعد حفظها على جهازه.
+        </p>
+      )}
 
       <div className="mt-8 flex flex-col items-center gap-4">
         <button

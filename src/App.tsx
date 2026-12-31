@@ -1,23 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Upload, FolderOpen } from 'lucide-react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { Upload, FolderOpen, LogOut, Images } from 'lucide-react';
+import {
+  auth,
+  googleProvider,
+  isGalleryOwner,
+} from './firebase';
 import type {
   MediaFilter,
   MediaItem,
   SortOption,
-  StoredMediaRecord,
   ViewMode,
 } from './types/media';
 import {
-  clearAllMediaRecords,
-  createRecordFromFile,
-  deleteMediaRecord,
-  deleteMediaRecords,
-  getAllMediaRecords,
+  deleteMediaItem,
   isSupportedMediaFile,
-  saveMediaRecord,
+  renameMediaItem,
+  subscribePublicMedia,
+  updateMediaFavorite,
+  uploadMediaFile,
 } from './services/mediaStore';
+import {
+  cacheAllMediaForOffline,
+  cacheLocalBlobForUrl,
+  cacheSingleMediaUrl,
+  getCachedMediaUrls,
+  loadGallerySnapshot,
+  removeMediaFromCache,
+  saveGallerySnapshot,
+} from './services/offlineCache';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { formatCountLabel } from './utils/format';
 import { Header } from './components/Header';
+import { OfflineBanner } from './components/OfflineBanner';
 import { UploadZone } from './components/UploadZone';
 import { Toolbar } from './components/Toolbar';
 import { MediaCard } from './components/MediaCard';
@@ -34,7 +54,7 @@ function getInitialViewMode(): ViewMode {
     const saved = localStorage.getItem(VIEW_MODE_KEY);
     if (saved === 'grid' || saved === 'masonry' || saved === 'list') return saved;
   } catch {
-    // ignore storage access issues
+    // ignore
   }
   return 'grid';
 }
@@ -46,16 +66,31 @@ function getInitialSort(): SortOption {
       return saved;
     }
   } catch {
-    // ignore storage access issues
+    // ignore
   }
   return 'newest';
 }
 
 export default function App() {
-  const [items, setItems] = useState<MediaItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const isOnline = useOnlineStatus();
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+
+  const [items, setItems] = useState<MediaItem[]>(() => loadGallerySnapshot());
+  const [isLoading, setIsLoading] = useState(() => loadGallerySnapshot().length === 0);
+  const [cachedUrls, setCachedUrls] = useState<Set<string>>(new Set());
+  const [isCachingOffline, setIsCachingOffline] = useState(false);
+  const [cacheProgress, setCacheProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+
   const [isUploading, setIsUploading] = useState(false);
   const [uploadCount, setUploadCount] = useState(0);
+  const [uploadDone, setUploadDone] = useState(0);
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [uploadSpeedBps, setUploadSpeedBps] = useState(0);
   const [activeFilter, setActiveFilter] = useState<MediaFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>(getInitialSort);
@@ -71,13 +106,14 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const urlsRef = useRef<Map<string, string>>(new Map());
   const toastTimerRef = useRef<number | null>(null);
   const dragDepthRef = useRef(0);
-  const storageAvailableRef = useRef(true);
+  const autoCachingRef = useRef(false);
+
+  const isOwner = useMemo(() => isGalleryOwner(user), [user]);
 
   const showToast = useCallback(
-    (message: string, options?: { tone?: 'neutral' | 'error'; onUndo?: () => void }) => {
+    (message: string, options?: { tone?: 'neutral' | 'error' }) => {
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -85,50 +121,102 @@ export default function App() {
         id: Date.now(),
         message,
         tone: options?.tone ?? 'neutral',
-        onUndo: options?.onUndo,
       });
-      toastTimerRef.current = window.setTimeout(
-        () => {
-          setToast(null);
-        },
-        options?.onUndo ? 6000 : 3500
-      );
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+      }, 4000);
     },
     []
   );
 
-  // Load persisted records on mount
+  // Track Firebase Auth state
   useEffect(() => {
-    let active = true;
-
-    async function load() {
-      try {
-        const records = await getAllMediaRecords();
-        if (!active) return;
-        const mapped: MediaItem[] = records.map((record) => {
-          const url = URL.createObjectURL(record.blob);
-          urlsRef.current.set(record.id, url);
-          return { ...record, url };
-        });
-        setItems(mapped);
-      } catch {
-        storageAvailableRef.current = false;
-      } finally {
-        if (active) setIsLoading(false);
-      }
-    }
-
-    load();
-
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+    });
     return () => {
-      active = false;
-      urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
-      urlsRef.current.clear();
+      unsubscribe();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
 
-  // Persist lightweight UI preferences
+  // Reset owner-only states if user signs out or isn't owner
+  useEffect(() => {
+    if (!isOwner) {
+      setSelectMode(false);
+      setSelectedIds(new Set());
+      if (activeFilter === 'favorites') {
+        setActiveFilter('all');
+      }
+    }
+  }, [activeFilter, isOwner]);
+
+  // Subscribe to public Firestore gallery items (works for visitors & owner)
+  useEffect(() => {
+    if (!authReady) return;
+
+    const unsubscribe = subscribePublicMedia(
+      (records) => {
+        setItems(records);
+        saveGallerySnapshot(records);
+        setIsLoading(false);
+      },
+      () => {
+        setIsLoading(false);
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady]);
+
+  // Track which media URLs are already cached offline & silently pre-cache when online
+  useEffect(() => {
+    if (items.length === 0) {
+      setCachedUrls(new Set());
+      return;
+    }
+
+    let cancelled = false;
+
+    async function syncCacheStatus() {
+      const urls = items.map((i) => i.mediaUrl);
+      const cached = await getCachedMediaUrls(urls);
+      if (cancelled) return;
+      setCachedUrls(cached);
+
+      // Silently warm offline cache for uncached items while online
+      if (isOnline && !autoCachingRef.current) {
+        const missing = items.filter((item) => !cached.has(item.mediaUrl));
+        if (missing.length > 0) {
+          autoCachingRef.current = true;
+          try {
+            for (const item of missing) {
+              if (cancelled) break;
+              const ok = await cacheSingleMediaUrl(item.mediaUrl);
+              if (ok && !cancelled) {
+                setCachedUrls((prev) => {
+                  const next = new Set(prev);
+                  next.add(item.mediaUrl);
+                  return next;
+                });
+              }
+            }
+          } finally {
+            autoCachingRef.current = false;
+          }
+        }
+      }
+    }
+
+    void syncCacheStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [items, isOnline]);
+
+  // Persist UI view preferences
   useEffect(() => {
     try {
       localStorage.setItem(VIEW_MODE_KEY, viewMode);
@@ -145,8 +233,61 @@ export default function App() {
     }
   }, [sortBy]);
 
+  const handleSignIn = useCallback(async () => {
+    setIsSigningIn(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (isGalleryOwner(cred.user)) {
+        showToast('مرحبًا بك — تم تفعيل صلاحيات الرفع والإدارة.');
+      } else {
+        showToast('هذا الحساب للعرض فقط. رفع الملفات متاح لحساب المالك فقط.', {
+          tone: 'error',
+        });
+      }
+    } catch {
+      showToast('تم إلغاء تسجيل الدخول أو تعذّر الاتصال.', { tone: 'error' });
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOut(auth);
+    showToast('تم تسجيل الخروج بنجاح.');
+  }, [showToast]);
+
+  const handleCacheAllOffline = useCallback(async () => {
+    if (!isOnline || items.length === 0) return;
+    setIsCachingOffline(true);
+    setCacheProgress({ done: 0, total: items.length });
+
+    const { cachedCount } = await cacheAllMediaForOffline(
+      items,
+      (done, total, url) => {
+        setCacheProgress({ done, total });
+        setCachedUrls((prev) => {
+          const next = new Set(prev);
+          next.add(url);
+          return next;
+        });
+      }
+    );
+
+    setIsCachingOffline(false);
+    setCacheProgress(null);
+    if (cachedCount > 0) {
+      showToast('تم حفظ الصور والفيديوهات على جهازك للمشاهدة بدون إنترنت.');
+    }
+  }, [isOnline, items, showToast]);
+
   const handleFilesSelected = useCallback(
     async (fileList: FileList | File[]) => {
+      if (!isOwner) return;
+      if (!isOnline) {
+        showToast('يلزم الاتصال بالإنترنت لرفع ملفات جديدة.', { tone: 'error' });
+        return;
+      }
+
       const files = Array.from(fileList);
       if (files.length === 0) return;
 
@@ -154,61 +295,145 @@ export default function App() {
       const skippedCount = files.length - supported.length;
 
       if (supported.length === 0) {
-        showToast('لم يتم العثور على صور أو فيديوهات مدعومة.', { tone: 'error' });
+        showToast('الملفات غير مدعومة أو تتجاوز الحد الأقصى (100 م.ب).', {
+          tone: 'error',
+        });
         return;
       }
 
       setIsUploading(true);
       setUploadCount(supported.length);
+      setUploadDone(0);
+      setUploadPercent(0);
+      setUploadSpeedBps(0);
 
-      const addedItems: MediaItem[] = [];
-      let failedCount = 0;
-
-      for (const file of supported) {
-        try {
-          const { record, url } = await createRecordFromFile(file);
-          if (storageAvailableRef.current) {
-            try {
-              await saveMediaRecord(record);
-            } catch {
-              // Keep working in current session if storage quota is reached
-              failedCount += 1;
-            }
-          }
-          urlsRef.current.set(record.id, url);
-          addedItems.push({ ...record, url });
-        } catch {
-          failedCount += 1;
-        }
+      // Fetch Firebase ID token ONCE for the whole batch
+      let sharedToken: string | undefined;
+      try {
+        sharedToken = await auth.currentUser?.getIdToken();
+      } catch {
+        // fallback to per-file token fetch inside uploadMediaFile
       }
 
-      if (addedItems.length > 0) {
-        setItems((prev) => [...addedItems.reverse(), ...prev]);
-        const summary = `تمت إضافة ${formatCountLabel(
-          addedItems.length,
+      const totalBatchBytes = supported.reduce((sum, f) => sum + f.size, 0);
+      const loadedByIndex = new Float64Array(supported.length);
+      const startedAt = performance.now();
+      let lastUiUpdate = 0;
+
+      let uploadedCount = 0;
+      let failedCount = 0;
+      let completedCount = 0;
+      let nextIndex = 0;
+
+      const updateAggregatedProgress = (force = false) => {
+        const now = performance.now();
+        if (!force && now - lastUiUpdate < 80) return;
+        lastUiUpdate = now;
+
+        let loadedSum = 0;
+        for (let i = 0; i < loadedByIndex.length; i += 1) {
+          loadedSum += loadedByIndex[i];
+        }
+        const pct =
+          totalBatchBytes > 0
+            ? Math.min(100, Math.round((loadedSum / totalBatchBytes) * 100))
+            : 0;
+        const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
+        setUploadPercent(pct);
+        setUploadSpeedBps(loadedSum / elapsedSec);
+      };
+
+      const CONCURRENCY = Math.min(4, supported.length);
+
+      const worker = async () => {
+        while (nextIndex < supported.length) {
+          const currentIdx = nextIndex;
+          nextIndex += 1;
+          const file = supported[currentIdx];
+
+          try {
+            const created = await uploadMediaFile(file, {
+              token: sharedToken,
+              onProgress: (info) => {
+                loadedByIndex[currentIdx] = info.loaded;
+                updateAggregatedProgress();
+              },
+            });
+            loadedByIndex[currentIdx] = file.size;
+            uploadedCount += 1;
+
+            // Instant zero-network offline cache directly from the local File blob
+            void cacheLocalBlobForUrl(
+              created.mediaUrl,
+              file,
+              created.mimeType
+            ).then((ok) => {
+              if (ok) {
+                setCachedUrls((prev) => {
+                  const next = new Set(prev);
+                  next.add(created.mediaUrl);
+                  return next;
+                });
+              }
+            });
+
+            // Warm Arabic subtitles in background so opening the video shows bold captions right away
+            if (created.kind === 'video') {
+              void fetch(`/api/media/${encodeURIComponent(created.storageFile)}/subtitles`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({}),
+              }).catch(() => {});
+            }
+          } catch {
+            loadedByIndex[currentIdx] = file.size;
+            failedCount += 1;
+          } finally {
+            completedCount += 1;
+            setUploadDone(completedCount);
+            updateAggregatedProgress(true);
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+
+      setIsUploading(false);
+      setUploadCount(0);
+      setUploadDone(0);
+      setUploadPercent(0);
+      setUploadSpeedBps(0);
+
+      if (uploadedCount > 0) {
+        const summary = `تم نشر ${formatCountLabel(
+          uploadedCount,
           'ملف',
           'ملفين',
           'ملفات'
-        )} بنجاح`;
-        if (skippedCount > 0) {
-          showToast(`${summary} (تم تجاهل ${skippedCount} غير مدعوم).`);
-        } else if (failedCount > 0) {
-          showToast(`${summary} — قد لا يُحفظ بعضها بعد تحديث الصفحة.`);
+        )} في المعرض`;
+        if (skippedCount > 0 || failedCount > 0) {
+          showToast(
+            `${summary} (تعذّر رفع ${skippedCount + failedCount} ملف).`
+          );
         } else {
           showToast(summary);
         }
       } else {
-        showToast('تعذّر قراءة الملفات المختارة.', { tone: 'error' });
+        showToast('تعذّر رفع الملفات. تأكد من الاتصال وصلاحيات حساب المالك.', {
+          tone: 'error',
+        });
       }
-
-      setIsUploading(false);
-      setUploadCount(0);
     },
-    [showToast]
+    [isOnline, isOwner, showToast]
   );
 
-  // Full-window drag-and-drop overlay
+  // Full-window drag-and-drop overlay ONLY for owner
   useEffect(() => {
+    if (!isOwner) {
+      setIsWindowDrag(false);
+      return;
+    }
+
     const hasFiles = (e: DragEvent) =>
       Array.from(e.dataTransfer?.types ?? []).includes('Files');
 
@@ -239,7 +464,7 @@ export default function App() {
       dragDepthRef.current = 0;
       setIsWindowDrag(false);
       if (e.dataTransfer?.files?.length) {
-        handleFilesSelected(e.dataTransfer.files);
+        void handleFilesSelected(e.dataTransfer.files);
       }
     };
 
@@ -254,56 +479,38 @@ export default function App() {
       window.removeEventListener('dragleave', handleDragLeave);
       window.removeEventListener('drop', handleDrop);
     };
-  }, [handleFilesSelected]);
+  }, [handleFilesSelected, isOwner]);
 
   const openFilePicker = () => {
+    if (!isOwner) return;
     fileInputRef.current?.click();
   };
 
   const handleToggleFavorite = useCallback(
     async (id: string) => {
+      if (!isOwner) return;
       const target = items.find((item) => item.id === id);
       if (!target) return;
-      const nextFav = !target.favorite;
-      const { url: _url, ...record } = target;
-      const updatedRecord: StoredMediaRecord = { ...record, favorite: nextFav };
-
-      setItems((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, favorite: nextFav } : item))
-      );
-
-      if (storageAvailableRef.current) {
-        try {
-          await saveMediaRecord(updatedRecord);
-        } catch {
-          // ignore
-        }
+      try {
+        await updateMediaFavorite(id, !target.favorite);
+      } catch {
+        showToast('تعذّر تحديث المفضلة.', { tone: 'error' });
       }
     },
-    [items]
+    [isOwner, items, showToast]
   );
 
   const handleRename = useCallback(
     async (id: string, newName: string) => {
-      const target = items.find((item) => item.id === id);
-      if (!target) return;
-      const { url: _url, ...record } = target;
-      const updatedRecord: StoredMediaRecord = { ...record, name: newName };
-
-      setItems((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, name: newName } : item))
-      );
-
-      if (storageAvailableRef.current) {
-        try {
-          await saveMediaRecord(updatedRecord);
-        } catch {
-          // ignore
-        }
+      if (!isOwner) return;
+      try {
+        await renameMediaItem(id, newName);
+        showToast('تم تحديث اسم الملف');
+      } catch {
+        showToast('تعذّر تعديل الاسم.', { tone: 'error' });
       }
-      showToast('تم تحديث اسم الملف');
     },
-    [items, showToast]
+    [isOwner, showToast]
   );
 
   const handleDownload = useCallback((item: MediaItem) => {
@@ -315,72 +522,48 @@ export default function App() {
     link.remove();
   }, []);
 
-  const restoreDeletedItem = useCallback(async (item: MediaItem) => {
-    const { url: _oldUrl, ...record } = item;
-    const url = URL.createObjectURL(record.blob);
-    urlsRef.current.set(record.id, url);
-    setItems((prev) => [{ ...record, url }, ...prev].sort((a, b) => b.createdAt - a.createdAt));
-    if (storageAvailableRef.current) {
-      try {
-        await saveMediaRecord(record);
-      } catch {
-        // ignore
-      }
-    }
-  }, []);
-
   const handleDeleteSingle = useCallback(
     async (target: MediaItem) => {
-      setItems((prev) => prev.filter((item) => item.id !== target.id));
-      setSelectedIds((prev) => {
-        if (!prev.has(target.id)) return prev;
-        const next = new Set(prev);
-        next.delete(target.id);
-        return next;
-      });
-      setLightboxId((prev) => (prev === target.id ? null : prev));
-
-      if (storageAvailableRef.current) {
-        try {
-          await deleteMediaRecord(target.id);
-        } catch {
-          // ignore
-        }
-      }
-
-      showToast(`تم حذف "${target.name}"`, {
-        onUndo: () => {
-          void restoreDeletedItem(target);
-        },
-      });
-
-      // Revoke URL slightly after undo window if permanently deleted
-      const existingUrl = urlsRef.current.get(target.id);
-      if (existingUrl) {
-        urlsRef.current.delete(target.id);
-        window.setTimeout(() => {
-          if (!urlsRef.current.has(target.id)) {
-            URL.revokeObjectURL(existingUrl);
-          }
-        }, 7000);
+      if (!isOwner) return;
+      try {
+        await deleteMediaItem(target);
+        await removeMediaFromCache(target.mediaUrl);
+        setCachedUrls((prev) => {
+          if (!prev.has(target.mediaUrl)) return prev;
+          const next = new Set(prev);
+          next.delete(target.mediaUrl);
+          return next;
+        });
+        setSelectedIds((prev) => {
+          if (!prev.has(target.id)) return prev;
+          const next = new Set(prev);
+          next.delete(target.id);
+          return next;
+        });
+        setLightboxId((prev) => (prev === target.id ? null : prev));
+        showToast(`تم حذف "${target.name}"`);
+      } catch {
+        showToast('تعذّر حذف الملف. تأكد من الاتصال بالإنترنت.', { tone: 'error' });
       }
     },
-    [restoreDeletedItem, showToast]
+    [isOwner, showToast]
   );
 
-  const handleToggleSelect = useCallback((id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
+  const handleToggleSelect = useCallback(
+    (id: string) => {
+      if (!isOwner) return;
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    },
+    [isOwner]
+  );
 
   const handleToggleSelectMode = () => {
+    if (!isOwner) return;
     setSelectMode((prev) => {
       if (prev) setSelectedIds(new Set());
       return !prev;
@@ -388,71 +571,60 @@ export default function App() {
   };
 
   const handleConfirmAction = async () => {
-    if (!confirmState) return;
+    if (!confirmState || !isOwner) return;
 
-    if (confirmState.mode === 'bulk-delete') {
-      const ids = Array.from(selectedIds);
-      setItems((prev) => prev.filter((item) => !selectedIds.has(item.id)));
-      ids.forEach((id) => {
-        const url = urlsRef.current.get(id);
-        if (url) {
-          URL.revokeObjectURL(url);
-          urlsRef.current.delete(id);
-        }
-      });
-      if (lightboxId && selectedIds.has(lightboxId)) {
-        setLightboxId(null);
+    const targets =
+      confirmState.mode === 'clear-all'
+        ? [...items]
+        : items.filter((item) => selectedIds.has(item.id));
+
+    let deletedCount = 0;
+    for (const target of targets) {
+      try {
+        await deleteMediaItem(target);
+        await removeMediaFromCache(target.mediaUrl);
+        deletedCount += 1;
+      } catch {
+        // continue deleting remaining items
       }
-      setSelectedIds(new Set());
-      setSelectMode(false);
-      if (storageAvailableRef.current) {
-        try {
-          await deleteMediaRecords(ids);
-        } catch {
-          // ignore
-        }
-      }
-      showToast(`تم حذف ${formatCountLabel(ids.length, 'ملف', 'ملفين', 'ملفات')}`);
-    } else if (confirmState.mode === 'clear-all') {
-      urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
-      urlsRef.current.clear();
-      setItems([]);
-      setSelectedIds(new Set());
-      setSelectMode(false);
-      setLightboxId(null);
-      if (storageAvailableRef.current) {
-        try {
-          await clearAllMediaRecords();
-        } catch {
-          // ignore
-        }
-      }
-      showToast('تم تفريغ المعرض بالكامل');
     }
 
+    setSelectedIds(new Set());
+    setSelectMode(false);
+    setLightboxId(null);
     setConfirmState(null);
+
+    if (deletedCount > 0) {
+      showToast(
+        confirmState.mode === 'clear-all'
+          ? 'تم تفريغ المعرض بالكامل'
+          : `تم حذف ${formatCountLabel(deletedCount, 'ملف', 'ملفين', 'ملفات')}`
+      );
+    } else {
+      showToast('تعذّر حذف الملفات.', { tone: 'error' });
+    }
   };
 
-  // Real counts from loaded items
   const stats = useMemo(() => {
     let images = 0;
     let videos = 0;
     let totalSize = 0;
+    let cachedCount = 0;
     for (const item of items) {
       if (item.kind === 'image') images += 1;
       else videos += 1;
       totalSize += item.size;
+      if (cachedUrls.has(item.mediaUrl)) cachedCount += 1;
     }
-    return { images, videos, totalSize };
-  }, [items]);
+    return { images, videos, totalSize, cachedCount };
+  }, [cachedUrls, items]);
 
-  // Filtered and sorted list
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     const list = items.filter((item) => {
       if (activeFilter === 'image' && item.kind !== 'image') return false;
       if (activeFilter === 'video' && item.kind !== 'video') return false;
-      if (activeFilter === 'favorites' && !item.favorite) return false;
+      if (activeFilter === 'favorites' && (!isOwner || !item.favorite)) return false;
       if (query && !item.name.toLowerCase().includes(query)) return false;
       return true;
     });
@@ -474,7 +646,7 @@ export default function App() {
         break;
     }
     return sorted;
-  }, [activeFilter, items, searchQuery, sortBy]);
+  }, [activeFilter, isOwner, items, searchQuery, sortBy]);
 
   const lightboxIndex = useMemo(
     () => (lightboxId ? filteredItems.findIndex((i) => i.id === lightboxId) : -1),
@@ -507,20 +679,24 @@ export default function App() {
     if (activeFilter === 'image') {
       return {
         title: 'لا توجد صور مضافة بعد',
-        description: 'ارفع صورًا من جهازك أو بدّل العرض لمشاهدة الفيديوهات.',
-        actionLabel: 'رفع صور',
-        onAction: openFilePicker,
+        description: isOwner
+          ? 'ارفع صورًا من جهازك لنشرها في المعرض.'
+          : 'سيظهر هنا أي محتوى مصوّر ينشره صاحب المعرض.',
+        actionLabel: isOwner ? 'رفع صور' : 'عرض الكل',
+        onAction: isOwner ? openFilePicker : () => setActiveFilter('all'),
       };
     }
     if (activeFilter === 'video') {
       return {
         title: 'لا توجد فيديوهات مضافة بعد',
-        description: 'ارفع مقاطع فيديو بصيغ MP4 أو WebM أو MOV لمعاينتها هنا.',
-        actionLabel: 'رفع فيديوهات',
-        onAction: openFilePicker,
+        description: isOwner
+          ? 'ارفع مقاطع فيديو بصيغ MP4 أو WebM أو MOV لنشرها هنا.'
+          : 'سيظهر هنا أي فيديو ينشره صاحب المعرض.',
+        actionLabel: isOwner ? 'رفع فيديوهات' : 'عرض الكل',
+        onAction: isOwner ? openFilePicker : () => setActiveFilter('all'),
       };
     }
-    if (activeFilter === 'favorites') {
+    if (activeFilter === 'favorites' && isOwner) {
       return {
         title: 'قائمة المفضلة فارغة',
         description: 'اضغط على أيقونة القلب بجانب أي صورة أو فيديو لحفظه هنا.',
@@ -529,30 +705,61 @@ export default function App() {
       };
     }
     return null;
-  }, [activeFilter, searchQuery]);
+  }, [activeFilter, isOwner, searchQuery]);
+
+  const isNonOwnerSignedIn = Boolean(user) && !isOwner;
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
-      {/* Hidden multi-file input */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*,video/*"
-        multiple
-        className="sr-only"
-        onChange={(e) => {
-          if (e.target.files) {
-            void handleFilesSelected(e.target.files);
-          }
-          e.target.value = '';
-        }}
-      />
+      {/* Hidden multi-file input (Owner Only) */}
+      {isOwner && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          className="sr-only"
+          onChange={(e) => {
+            if (e.target.files) {
+              void handleFilesSelected(e.target.files);
+            }
+            e.target.value = '';
+          }}
+        />
+      )}
 
       <Header
         activeFilter={activeFilter}
         onFilterChange={setActiveFilter}
+        isOwner={isOwner}
+        isSigningIn={isSigningIn}
         onUploadClick={openFilePicker}
+        onSignInClick={() => {
+          void handleSignIn();
+        }}
       />
+
+      <OfflineBanner />
+
+      {/* Subtle view-only notice if a visitor signed in with a non-owner account */}
+      {isNonOwnerSignedIn && (
+        <div className="border-b border-border-subtle bg-surface px-4 py-2.5 text-center text-xs text-ink-muted sm:px-6">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-3">
+            <span>
+              أنت تتصفح المعرض بوضع المشاهدة فقط — الرفع والحذف متاحان لمالك المعرض فقط.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void handleSignOut();
+              }}
+              className="text-ink underline underline-offset-4 hover:text-accent-hover cursor-pointer"
+            >
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         {isLoading ? (
@@ -571,27 +778,68 @@ export default function App() {
             ))}
           </div>
         ) : items.length === 0 ? (
-          <UploadZone
-            compact={false}
-            isUploading={isUploading}
-            uploadCount={uploadCount}
-            onFilesSelected={handleFilesSelected}
-            onOpenPicker={openFilePicker}
-          />
-        ) : (
-          <div className="space-y-6">
+          isOwner ? (
             <UploadZone
-              compact
+              compact={false}
               isUploading={isUploading}
               uploadCount={uploadCount}
+              uploadDone={uploadDone}
+              uploadPercent={uploadPercent}
+              uploadSpeedBps={uploadSpeedBps}
               onFilesSelected={handleFilesSelected}
               onOpenPicker={openFilePicker}
             />
+          ) : (
+            <section className="mx-auto mt-10 flex min-h-[380px] max-w-2xl flex-col items-center justify-center rounded-2xl border border-border-subtle bg-surface/60 px-6 py-16 text-center sm:mt-16">
+              <Images className="mb-5 h-10 w-10 text-ink-subtle" aria-hidden="true" />
+              <h1 className="font-display text-2xl font-bold text-ink sm:text-3xl">
+                لا توجد صور أو فيديوهات منشورة بعد
+              </h1>
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-ink-muted">
+                عندما يقوم صاحب المعرض برفع الملفات ستظهر هنا مباشرة، ويمكنك حفظها على جهازك لمشاهدتها بدون إنترنت.
+              </p>
+              {!isNonOwnerSignedIn && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleSignIn();
+                  }}
+                  disabled={isSigningIn}
+                  className="mt-7 min-h-[42px] rounded-lg border border-border-strong bg-surface-elevated px-5 py-2 text-sm font-medium text-ink transition-colors hover:border-ink-subtle hover:bg-surface-hover cursor-pointer"
+                >
+                  {isSigningIn ? 'جارٍ الدخول...' : 'هل أنت المالك؟ سجّل الدخول للرفع'}
+                </button>
+              )}
+            </section>
+          )
+        ) : (
+          <div className="space-y-6">
+            {isOwner && (
+              <UploadZone
+                compact
+                isUploading={isUploading}
+                uploadCount={uploadCount}
+                uploadDone={uploadDone}
+                uploadPercent={uploadPercent}
+                uploadSpeedBps={uploadSpeedBps}
+                onFilesSelected={handleFilesSelected}
+                onOpenPicker={openFilePicker}
+              />
+            )}
 
             <Toolbar
               totalImages={stats.images}
               totalVideos={stats.videos}
               totalSize={stats.totalSize}
+              totalCount={items.length}
+              cachedCount={stats.cachedCount}
+              isCachingOffline={isCachingOffline}
+              cacheProgress={cacheProgress}
+              onCacheAllOffline={() => {
+                void handleCacheAllOffline();
+              }}
+              isOnline={isOnline}
+              isOwner={isOwner}
               filteredCount={filteredItems.length}
               activeFilter={activeFilter}
               onFilterChange={setActiveFilter}
@@ -636,13 +884,19 @@ export default function App() {
                   <MediaListRow
                     key={item.id}
                     item={item}
+                    isOwner={isOwner}
+                    isCached={cachedUrls.has(item.mediaUrl)}
                     selected={selectedIds.has(item.id)}
                     selectMode={selectMode}
                     onOpen={(clicked) => setLightboxId(clicked.id)}
                     onToggleSelect={handleToggleSelect}
-                    onToggleFavorite={handleToggleFavorite}
+                    onToggleFavorite={(id) => {
+                      void handleToggleFavorite(id);
+                    }}
                     onDownload={handleDownload}
-                    onDelete={handleDeleteSingle}
+                    onDelete={(target) => {
+                      void handleDeleteSingle(target);
+                    }}
                   />
                 ))}
               </div>
@@ -653,12 +907,19 @@ export default function App() {
                     key={item.id}
                     item={item}
                     layout="masonry"
+                    isOwner={isOwner}
+                    isCached={cachedUrls.has(item.mediaUrl)}
                     selected={selectedIds.has(item.id)}
                     selectMode={selectMode}
                     onOpen={(clicked) => setLightboxId(clicked.id)}
                     onToggleSelect={handleToggleSelect}
-                    onToggleFavorite={handleToggleFavorite}
-                    onDelete={handleDeleteSingle}
+                    onToggleFavorite={(id) => {
+                      void handleToggleFavorite(id);
+                    }}
+                    onDownload={handleDownload}
+                    onDelete={(target) => {
+                      void handleDeleteSingle(target);
+                    }}
                   />
                 ))}
               </div>
@@ -669,12 +930,19 @@ export default function App() {
                     key={item.id}
                     item={item}
                     layout="grid"
+                    isOwner={isOwner}
+                    isCached={cachedUrls.has(item.mediaUrl)}
                     selected={selectedIds.has(item.id)}
                     selectMode={selectMode}
                     onOpen={(clicked) => setLightboxId(clicked.id)}
                     onToggleSelect={handleToggleSelect}
-                    onToggleFavorite={handleToggleFavorite}
-                    onDelete={handleDeleteSingle}
+                    onToggleFavorite={(id) => {
+                      void handleToggleFavorite(id);
+                    }}
+                    onDownload={handleDownload}
+                    onDelete={(target) => {
+                      void handleDeleteSingle(target);
+                    }}
                   />
                 ))}
               </div>
@@ -684,23 +952,42 @@ export default function App() {
       </main>
 
       {/* Quiet Footer */}
-      {items.length > 0 && (
-        <footer className="border-t border-border-subtle">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-ink-subtle sm:px-6 lg:px-8">
-            <span>تُحفظ جميع الملفات محليًا على هذا المتصفح فقط.</span>
-            <button
-              type="button"
-              onClick={() => setConfirmState({ mode: 'clear-all', count: items.length })}
-              className="text-ink-muted underline-offset-4 transition-colors hover:text-danger hover:underline cursor-pointer"
-            >
-              تفريغ المعرض بالكامل
-            </button>
-          </div>
-        </footer>
-      )}
+      <footer className="border-t border-border-subtle">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-ink-subtle sm:px-6 lg:px-8">
+          <span>
+            {isOwner
+              ? 'وضع المالك مفعّل — يمكنك الرفع والتعديل والحذف.'
+              : 'معرض للعرض العام — تُحفظ الملفات تلقائيًا للمشاهدة بدون إنترنت.'}
+          </span>
 
-      {/* Full-Window Drop Overlay */}
-      {isWindowDrag && (
+          <div className="flex items-center gap-5">
+            {isOwner && items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmState({ mode: 'clear-all', count: items.length })}
+                className="text-ink-muted underline-offset-4 transition-colors hover:text-danger hover:underline cursor-pointer"
+              >
+                تفريغ المعرض بالكامل
+              </button>
+            )}
+            {user && (
+              <button
+                type="button"
+                onClick={() => {
+                  void handleSignOut();
+                }}
+                className="inline-flex items-center gap-1.5 text-ink-muted transition-colors hover:text-ink cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>تسجيل الخروج</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </footer>
+
+      {/* Full-Window Drop Overlay (Owner Only) */}
+      {isOwner && isWindowDrag && (
         <div
           aria-live="assertive"
           className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-canvas/85 p-6 backdrop-blur-sm"
@@ -708,7 +995,7 @@ export default function App() {
           <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-accent bg-accent-soft px-12 py-10 text-center">
             <Upload className="h-10 w-10 text-accent-hover" aria-hidden="true" />
             <p className="font-display text-2xl font-bold text-ink">
-              أفلت الملفات لإضافتها إلى المعرض
+              أفلت الملفات لنشرها في المعرض
             </p>
             <p className="text-sm text-ink-muted">يدعم الصور والفيديوهات المتعددة</p>
           </div>
@@ -719,15 +1006,23 @@ export default function App() {
       {activeLightboxItem && (
         <LightboxModal
           item={activeLightboxItem}
+          isOwner={isOwner}
+          isCached={cachedUrls.has(activeLightboxItem.mediaUrl)}
           currentIndex={lightboxIndex}
           totalCount={filteredItems.length}
           onClose={() => setLightboxId(null)}
           onPrev={handlePrevLightbox}
           onNext={handleNextLightbox}
-          onToggleFavorite={handleToggleFavorite}
-          onRename={handleRename}
+          onToggleFavorite={(id) => {
+            void handleToggleFavorite(id);
+          }}
+          onRename={(id, name) => {
+            void handleRename(id, name);
+          }}
           onDownload={handleDownload}
-          onDelete={handleDeleteSingle}
+          onDelete={(target) => {
+            void handleDeleteSingle(target);
+          }}
         />
       )}
 
@@ -746,8 +1041,8 @@ export default function App() {
         }
         description={
           confirmState?.mode === 'clear-all'
-            ? 'سيتم حذف جميع الصور والفيديوهات المحفوظة من هذا المتصفح نهائيًا ولا يمكن التراجع عن ذلك.'
-            : 'سيتم حذف الملفات المحددة نهائيًا من المعرض المحلي في المتصفح.'
+            ? 'سيتم حذف جميع الصور والفيديوهات المنشورة نهائيًا لجميع الزوار.'
+            : 'سيتم حذف الملفات المحددة نهائيًا من المعرض.'
         }
         confirmLabel={
           confirmState?.mode === 'clear-all' ? 'تفريغ المعرض' : 'حذف الملفات'

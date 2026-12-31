@@ -1,109 +1,30 @@
-import type { MediaKind, StoredMediaRecord } from '../types/media';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import type { MediaItem, MediaKind } from '../types/media';
 
-const DB_NAME = 'arabic_media_gallery_db';
-const DB_VERSION = 1;
-const STORE_NAME = 'media_items';
+const MEDIA_COLLECTION = 'media';
+const MAX_GALLERY_ITEMS = 100;
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const ALLOWED_EXT_REGEX =
+  /\.(jpe?g|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$/i;
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-
-function openDatabase(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-
-  dbPromise = new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB is not supported in this browser.'));
-      return;
-    }
-
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-        store.createIndex('createdAt', 'createdAt', { unique: false });
-        store.createIndex('kind', 'kind', { unique: false });
-      }
-    };
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => {
-      dbPromise = null;
-      reject(request.error ?? new Error('Failed to open media database.'));
-    };
-  });
-
-  return dbPromise;
-}
-
-export async function getAllMediaRecords(): Promise<StoredMediaRecord[]> {
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const request = store.getAll();
-
-    request.onsuccess = () => {
-      const items = (request.result as StoredMediaRecord[]) || [];
-      items.sort((a, b) => b.createdAt - a.createdAt);
-      resolve(items);
-    };
-    request.onerror = () => reject(request.error);
-  });
-}
-
-export async function saveMediaRecord(record: StoredMediaRecord): Promise<void> {
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const request = store.put(record);
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  });
-}
-
-export async function deleteMediaRecord(id: string): Promise<void> {
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const request = store.delete(id);
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  });
-}
-
-export async function deleteMediaRecords(ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    ids.forEach((id) => store.delete(id));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-export async function clearAllMediaRecords(): Promise<void> {
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const request = store.clear();
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  });
-}
-
-function generateId(): string {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+function timestampToMs(val: unknown): number {
+  if (val instanceof Timestamp) return val.toMillis();
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  return Date.now();
 }
 
 function getImageDimensions(url: string): Promise<{ width?: number; height?: number }> {
@@ -112,7 +33,10 @@ function getImageDimensions(url: string): Promise<{ width?: number; height?: num
     const timer = window.setTimeout(() => resolve({}), 4000);
     img.onload = () => {
       window.clearTimeout(timer);
-      resolve({ width: img.naturalWidth || undefined, height: img.naturalHeight || undefined });
+      resolve({
+        width: img.naturalWidth > 0 ? Math.min(img.naturalWidth, 32768) : undefined,
+        height: img.naturalHeight > 0 ? Math.min(img.naturalHeight, 32768) : undefined,
+      });
     };
     img.onerror = () => {
       window.clearTimeout(timer);
@@ -136,9 +60,14 @@ function getVideoMetadata(
 
     video.onloadedmetadata = () => {
       window.clearTimeout(timer);
-      const duration = Number.isFinite(video.duration) ? video.duration : undefined;
-      const width = video.videoWidth || undefined;
-      const height = video.videoHeight || undefined;
+      const duration =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? Math.min(Number(video.duration.toFixed(2)), 86400)
+          : undefined;
+      const width =
+        video.videoWidth > 0 ? Math.min(video.videoWidth, 32768) : undefined;
+      const height =
+        video.videoHeight > 0 ? Math.min(video.videoHeight, 32768) : undefined;
       video.src = '';
       resolve({ width, height, duration });
     };
@@ -153,39 +82,273 @@ function getVideoMetadata(
   });
 }
 
-export async function createRecordFromFile(file: File): Promise<{
-  record: StoredMediaRecord;
-  url: string;
-}> {
-  const isVideo = file.type.startsWith('video/');
-  const kind: MediaKind = isVideo ? 'video' : 'image';
-  const url = URL.createObjectURL(file);
+export function isSupportedMediaFile(file: File): boolean {
+  if (file.type === 'image/svg+xml') return false;
+  if (
+    (file.type.startsWith('image/') || file.type.startsWith('video/')) &&
+    file.size > 0 &&
+    file.size <= MAX_UPLOAD_BYTES
+  ) {
+    return ALLOWED_EXT_REGEX.test(file.name) || true;
+  }
+  return ALLOWED_EXT_REGEX.test(file.name) && file.size > 0 && file.size <= MAX_UPLOAD_BYTES;
+}
 
-  const meta: { width?: number; height?: number; duration?: number } = isVideo
-    ? await getVideoMetadata(url)
-    : await getImageDimensions(url);
+export function subscribePublicMedia(
+  onData: (items: MediaItem[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, MEDIA_COLLECTION),
+    where('isPublic', '==', true),
+    limit(MAX_GALLERY_ITEMS)
+  );
 
-  const record: StoredMediaRecord = {
-    id: generateId(),
-    name: file.name,
-    originalName: file.name,
-    kind,
-    mimeType: file.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
-    size: file.size,
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: MediaItem[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const mediaUrl = String(d.mediaUrl || '');
+        const storageFile = String(d.storageFile || '');
+        if (!mediaUrl || !storageFile) return;
+
+        list.push({
+          id: docSnap.id,
+          name: String(d.name || d.originalName || 'ملف'),
+          originalName: String(d.originalName || d.name || 'media'),
+          kind: d.kind === 'video' ? 'video' : 'image',
+          mimeType: String(d.mimeType || 'image/jpeg'),
+          size: typeof d.size === 'number' ? d.size : 0,
+          width: typeof d.width === 'number' ? d.width : undefined,
+          height: typeof d.height === 'number' ? d.height : undefined,
+          duration: typeof d.duration === 'number' ? d.duration : undefined,
+          storageFile,
+          mediaUrl,
+          url: mediaUrl,
+          favorite: d.favorite === true,
+          isPublic: d.isPublic === true,
+          ownerId: String(d.ownerId || ''),
+          createdAt: timestampToMs(d.createdAt),
+          updatedAt: timestampToMs(d.updatedAt),
+        });
+      });
+
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, MEDIA_COLLECTION);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+interface UploadServerResponse {
+  fileId: string;
+  storageFile: string;
+  mediaUrl: string;
+  size: number;
+  mimeType: string;
+  kind: MediaKind;
+}
+
+export interface UploadProgressInfo {
+  loaded: number;
+  total: number;
+  percent: number;
+}
+
+function uploadBinaryWithXHR(
+  file: File,
+  token: string,
+  onProgress?: (info: UploadProgressInfo) => void
+): Promise<UploadServerResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/media/upload', true);
+    xhr.responseType = 'json';
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.setRequestHeader('X-File-Mime', file.type || 'application/octet-stream');
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name.slice(0, 200)));
+
+    if (onProgress) {
+      xhr.upload.onprogress = (event) => {
+        const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
+        const loaded = Math.min(event.loaded, total);
+        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+        onProgress({ loaded, total, percent });
+      };
+    }
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const body =
+          xhr.response && typeof xhr.response === 'object'
+            ? (xhr.response as UploadServerResponse)
+            : (JSON.parse(xhr.responseText) as UploadServerResponse);
+        resolve(body);
+      } else {
+        let message = 'تعذّر رفع الملف إلى الخادم.';
+        try {
+          const errObj =
+            xhr.response && typeof xhr.response === 'object'
+              ? (xhr.response as { error?: string })
+              : (JSON.parse(xhr.responseText) as { error?: string });
+          if (errObj?.error) message = errObj.error;
+        } catch {
+          // keep default message
+        }
+        reject(new Error(message));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error('انقطع الاتصال أثناء رفع الملف.'));
+    xhr.onabort = () => reject(new Error('تم إلغاء رفع الملف.'));
+    xhr.send(file);
+  });
+}
+
+export async function uploadMediaFile(
+  file: File,
+  options?: {
+    token?: string;
+    onProgress?: (info: UploadProgressInfo) => void;
+  }
+): Promise<MediaItem> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('يجب تسجيل الدخول بحساب المالك أولًا.');
+  }
+
+  const token = options?.token ?? (await user.getIdToken());
+  const previewUrl = URL.createObjectURL(file);
+
+  // Extract metadata IN PARALLEL with the binary upload so zero delay precedes upload start
+  const metaPromise: Promise<{ width?: number; height?: number; duration?: number }> = (
+    file.type.startsWith('video/')
+      ? getVideoMetadata(previewUrl)
+      : getImageDimensions(previewUrl)
+  ).finally(() => {
+    URL.revokeObjectURL(previewUrl);
+  });
+
+  const [uploaded, meta] = await Promise.all([
+    uploadBinaryWithXHR(file, token, options?.onProgress),
+    metaPromise,
+  ]);
+
+  const mediaId = uploaded.fileId;
+  const docPath = `${MEDIA_COLLECTION}/${mediaId}`;
+
+  const safeOriginalName = file.name.trim().slice(0, 200) || uploaded.storageFile;
+  const safeDisplayName = safeOriginalName.slice(0, 160);
+
+  const payload: Record<string, unknown> = {
+    name: safeDisplayName,
+    originalName: safeOriginalName,
+    kind: uploaded.kind,
+    mimeType: uploaded.mimeType.slice(0, 80),
+    size: Math.floor(uploaded.size),
+    storageFile: uploaded.storageFile,
+    mediaUrl: uploaded.mediaUrl,
+    favorite: false,
+    isPublic: true,
+    ownerId: user.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (meta.width && Number.isInteger(meta.width)) {
+    payload.width = meta.width;
+  }
+  if (meta.height && Number.isInteger(meta.height)) {
+    payload.height = meta.height;
+  }
+  if (typeof meta.duration === 'number' && meta.duration > 0) {
+    payload.duration = meta.duration;
+  }
+
+  try {
+    await setDoc(doc(db, MEDIA_COLLECTION, mediaId), payload);
+  } catch (error) {
+    // Clean up orphaned uploaded binary if Firestore metadata write fails
+    await fetch(`/api/media/${encodeURIComponent(uploaded.storageFile)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+
+  const now = Date.now();
+  return {
+    id: mediaId,
+    name: safeDisplayName,
+    originalName: safeOriginalName,
+    kind: uploaded.kind,
+    mimeType: uploaded.mimeType,
+    size: uploaded.size,
     width: meta.width,
     height: meta.height,
     duration: meta.duration,
-    createdAt: Date.now(),
+    storageFile: uploaded.storageFile,
+    mediaUrl: uploaded.mediaUrl,
+    url: uploaded.mediaUrl,
     favorite: false,
-    blob: file,
+    isPublic: true,
+    ownerId: user.uid,
+    createdAt: now,
+    updatedAt: now,
   };
-
-  return { record, url };
 }
 
-export function isSupportedMediaFile(file: File): boolean {
-  if (file.type.startsWith('image/') || file.type.startsWith('video/')) {
-    return true;
+export async function updateMediaFavorite(id: string, favorite: boolean): Promise<void> {
+  const docPath = `${MEDIA_COLLECTION}/${id}`;
+  try {
+    await updateDoc(doc(db, MEDIA_COLLECTION, id), {
+      favorite,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
   }
-  return /\.(jpe?g|png|gif|webp|avif|svg|bmp|heic|mp4|webm|mov|m4v|ogv|ogg|mkv)$/i.test(file.name);
+}
+
+export async function renameMediaItem(id: string, newName: string): Promise<void> {
+  const trimmed = newName.trim().slice(0, 160);
+  if (!trimmed) return;
+  const docPath = `${MEDIA_COLLECTION}/${id}`;
+  try {
+    await updateDoc(doc(db, MEDIA_COLLECTION, id), {
+      name: trimmed,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+}
+
+export async function deleteMediaItem(item: MediaItem): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('يجب تسجيل الدخول بحساب المالك أولًا.');
+  }
+
+  const docPath = `${MEDIA_COLLECTION}/${item.id}`;
+  try {
+    await deleteDoc(doc(db, MEDIA_COLLECTION, item.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+
+  const token = await user.getIdToken();
+  await fetch(`/api/media/${encodeURIComponent(item.storageFile)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => {});
 }

@@ -1,0 +1,148 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'eldoodmahmoud0@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidMediaFile(fileName) {
+      return fileName is string
+        && fileName.size() >= 5
+        && fileName.size() <= 100
+        && fileName.matches('^[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$');
+    }
+
+    function isValidMediaUrl(url) {
+      return url is string
+        && url.size() >= 16
+        && url.size() <= 120
+        && url.matches('^/api/media/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$');
+    }
+
+    function isValidOptionalDimension(val) {
+      return val is int && val > 0 && val <= 32768;
+    }
+
+    function isValidOptionalDuration(val) {
+      return val is number && val > 0 && val <= 86400;
+    }
+
+    // Validation Blueprint shared between create and update (no existing()/diff() calls)
+    function isValidMedia(data) {
+      return data.keys().hasAll([
+          'name',
+          'originalName',
+          'kind',
+          'mimeType',
+          'size',
+          'storageFile',
+          'mediaUrl',
+          'favorite',
+          'isPublic',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'originalName',
+          'kind',
+          'mimeType',
+          'size',
+          'width',
+          'height',
+          'duration',
+          'storageFile',
+          'mediaUrl',
+          'favorite',
+          'isPublic',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.originalName is string && data.originalName.size() >= 1 && data.originalName.size() <= 200
+        && data.kind is string && (data.kind == 'image' || data.kind == 'video')
+        && data.mimeType is string && data.mimeType.size() >= 7 && data.mimeType.size() <= 80
+        && data.mimeType.matches('^(image|video)/[a-zA-Z0-9.+-]+$')
+        && data.size is int && data.size > 0 && data.size <= 104857600
+        && (!('width' in data) || isValidOptionalDimension(data.width))
+        && (!('height' in data) || isValidOptionalDimension(data.height))
+        && (!('duration' in data) || isValidOptionalDuration(data.duration))
+        && isValidMediaFile(data.storageFile)
+        && isValidMediaUrl(data.mediaUrl)
+        && data.mediaUrl == '/api/media/' + data.storageFile
+        && data.favorite is bool
+        && data.isPublic is bool
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Public Gallery Media Collection ---
+    // Visitors may read/list items where isPublic == true.
+    // Only the verified owner may create, update, or delete items.
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId) && (resource.data.isPublic == true || isOwner());
+
+      allow list: if resource.data.isPublic == true || isOwner();
+
+      allow create: if isOwner()
+        && isValidId(mediaId)
+        && isValidMedia(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().isPublic == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner()
+        && isValidId(mediaId)
+        && isValidMedia(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().originalName == existing().originalName
+        && incoming().kind == existing().kind
+        && incoming().mimeType == existing().mimeType
+        && incoming().size == existing().size
+        && incoming().storageFile == existing().storageFile
+        && incoming().mediaUrl == existing().mediaUrl
+        && incoming().isPublic == existing().isPublic
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['favorite', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'favorite', 'updatedAt'])
+        );
+
+      allow delete: if isOwner() && isValidId(mediaId);
+    }
+  }
+}

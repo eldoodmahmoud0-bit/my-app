@@ -1,13 +1,5 @@
 import { useState } from 'react';
-import {
-  Check,
-  Download,
-  Film,
-  Heart,
-  ImageOff,
-  Play,
-  Trash2,
-} from 'lucide-react';
+import { Check, Download, Film, Heart, ImageOff, Play, Trash2 } from 'lucide-react';
 import type { MediaItem } from '../types/media';
 import {
   formatDateArabic,
@@ -19,6 +11,8 @@ import {
 
 interface MediaListRowProps {
   item: MediaItem;
+  isOwner: boolean;
+  isCached: boolean;
   selected: boolean;
   selectMode: boolean;
   onOpen: (item: MediaItem) => void;
@@ -30,6 +24,8 @@ interface MediaListRowProps {
 
 export function MediaListRow({
   item,
+  isOwner,
+  isCached,
   selected,
   selectMode,
   onOpen,
@@ -47,30 +43,32 @@ export function MediaListRow({
   return (
     <div
       className={`group flex items-center gap-4 border-b border-border-subtle px-3 py-3 transition-colors sm:px-4 ${
-        selected ? 'bg-accent-soft' : 'hover:bg-surface'
+        isOwner && selected ? 'bg-accent-soft' : 'hover:bg-surface'
       }`}
     >
-      {/* Checkbox */}
-      <button
-        type="button"
-        onClick={() => onToggleSelect(item.id)}
-        aria-label={selected ? `إلغاء تحديد ${item.name}` : `تحديد ${item.name}`}
-        aria-pressed={selected}
-        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer ${
-          selected
-            ? 'border-accent bg-accent text-white'
-            : selectMode
-            ? 'border-ink-subtle bg-transparent text-transparent hover:border-ink'
-            : 'border-border-strong bg-transparent text-transparent hover:border-ink-subtle'
-        }`}
-      >
-        <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
-      </button>
+      {/* Checkbox (Owner Only) */}
+      {isOwner && (
+        <button
+          type="button"
+          onClick={() => onToggleSelect(item.id)}
+          aria-label={selected ? `إلغاء تحديد ${item.name}` : `تحديد ${item.name}`}
+          aria-pressed={selected}
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer ${
+            selected
+              ? 'border-accent bg-accent text-white'
+              : selectMode
+              ? 'border-ink-subtle bg-transparent text-transparent hover:border-ink'
+              : 'border-border-strong bg-transparent text-transparent hover:border-ink-subtle'
+          }`}
+        >
+          <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
+        </button>
+      )}
 
       {/* Thumbnail */}
       <button
         type="button"
-        onClick={() => (selectMode ? onToggleSelect(item.id) : onOpen(item))}
+        onClick={() => (isOwner && selectMode ? onToggleSelect(item.id) : onOpen(item))}
         aria-label={`معاينة ${item.name}`}
         className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg bg-canvas cursor-pointer"
       >
@@ -112,7 +110,7 @@ export function MediaListRow({
       <div className="min-w-0 flex-1">
         <button
           type="button"
-          onClick={() => (selectMode ? onToggleSelect(item.id) : onOpen(item))}
+          onClick={() => (isOwner && selectMode ? onToggleSelect(item.id) : onOpen(item))}
           className="block max-w-full truncate text-right text-sm font-medium text-ink hover:text-white cursor-pointer"
           title={item.name}
         >
@@ -140,6 +138,14 @@ export function MediaListRow({
               <span className="font-mono text-[11px]">{durationLabel}</span>
             </>
           )}
+          {isCached && (
+            <>
+              <span aria-hidden="true" className="text-border-strong">
+                ·
+              </span>
+              <span className="text-ink-subtle">محفوظ بدون نت</span>
+            </>
+          )}
         </div>
       </div>
 
@@ -151,22 +157,24 @@ export function MediaListRow({
 
       {/* Actions */}
       <div className="flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => onToggleFavorite(item.id)}
-          aria-label={item.favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
-          aria-pressed={item.favorite}
-          className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-            item.favorite
-              ? 'text-accent hover:bg-accent-soft'
-              : 'text-ink-subtle hover:bg-surface-elevated hover:text-ink'
-          }`}
-        >
-          <Heart
-            className={`h-4 w-4 ${item.favorite ? 'fill-current' : ''}`}
-            aria-hidden="true"
-          />
-        </button>
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => onToggleFavorite(item.id)}
+            aria-label={item.favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+            aria-pressed={item.favorite}
+            className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              item.favorite
+                ? 'text-accent hover:bg-accent-soft'
+                : 'text-ink-subtle hover:bg-surface-elevated hover:text-ink'
+            }`}
+          >
+            <Heart
+              className={`h-4 w-4 ${item.favorite ? 'fill-current' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onDownload(item)}
@@ -175,14 +183,16 @@ export function MediaListRow({
         >
           <Download className="h-4 w-4" aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          onClick={() => onDelete(item)}
-          aria-label={`حذف ${item.name}`}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-danger/15 hover:text-danger cursor-pointer"
-        >
-          <Trash2 className="h-4 w-4" aria-hidden="true" />
-        </button>
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => onDelete(item)}
+            aria-label={`حذف ${item.name}`}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-danger/15 hover:text-danger cursor-pointer"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
     </div>
   );

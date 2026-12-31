@@ -1,38 +1,33 @@
 import { useState } from 'react';
-import {
-  Play,
-  Heart,
-  Trash2,
-  Check,
-  ImageOff,
-  Film,
-} from 'lucide-react';
+import { Play, Heart, Trash2, Check, ImageOff, Film, Download } from 'lucide-react';
 import type { MediaItem } from '../types/media';
-import {
-  formatDuration,
-  formatFileExtension,
-  formatFileSize,
-} from '../utils/format';
+import { formatDuration, formatFileExtension, formatFileSize } from '../utils/format';
 
 interface MediaCardProps {
   item: MediaItem;
   layout: 'grid' | 'masonry';
+  isOwner: boolean;
+  isCached: boolean;
   selected: boolean;
   selectMode: boolean;
   onOpen: (item: MediaItem) => void;
   onToggleSelect: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  onDownload: (item: MediaItem) => void;
   onDelete: (item: MediaItem) => void;
 }
 
 export function MediaCard({
   item,
   layout,
+  isOwner,
+  isCached,
   selected,
   selectMode,
   onOpen,
   onToggleSelect,
   onToggleFavorite,
+  onDownload,
   onDelete,
 }: MediaCardProps) {
   const [hasError, setHasError] = useState(false);
@@ -41,7 +36,7 @@ export function MediaCard({
   const durationLabel = item.kind === 'video' ? formatDuration(item.duration) : '';
 
   const handlePrimaryClick = () => {
-    if (selectMode) {
+    if (isOwner && selectMode) {
       onToggleSelect(item.id);
     } else {
       onOpen(item);
@@ -53,7 +48,7 @@ export function MediaCard({
       className={`group relative overflow-hidden rounded-xl border bg-surface transition-colors ${
         layout === 'masonry' ? 'mb-5 break-inside-avoid' : ''
       } ${
-        selected
+        isOwner && selected
           ? 'border-accent ring-1 ring-accent'
           : 'border-border-subtle hover:border-border-strong'
       }`}
@@ -62,7 +57,9 @@ export function MediaCard({
       <button
         type="button"
         onClick={handlePrimaryClick}
-        aria-label={selectMode ? `تحديد ${item.name}` : `معاينة ${item.name}`}
+        aria-label={
+          isOwner && selectMode ? `تحديد ${item.name}` : `معاينة ${item.name}`
+        }
         className={`relative block w-full overflow-hidden bg-canvas text-right cursor-pointer focus-visible:outline-offset-[-2px] ${
           layout === 'grid' ? 'aspect-[4/3]' : ''
         }`}
@@ -100,10 +97,11 @@ export function MediaCard({
               playsInline
               onError={() => setHasError(true)}
               className={`w-full transition-transform duration-300 ease-out group-hover:scale-[1.02] ${
-                layout === 'grid' ? 'h-full object-cover' : 'block h-auto max-h-[520px] object-cover'
+                layout === 'grid'
+                  ? 'h-full object-cover'
+                  : 'block h-auto max-h-[520px] object-cover'
               }`}
             />
-            {/* Measured contrast scrim for video duration and play affordance */}
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-transform duration-200 group-hover:scale-105">
@@ -119,27 +117,29 @@ export function MediaCard({
         )}
       </button>
 
-      {/* Top-right selection checkbox (visible on hover, when selected, or in select mode) */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleSelect(item.id);
-        }}
-        aria-label={selected ? `إلغاء تحديد ${item.name}` : `تحديد ${item.name}`}
-        aria-pressed={selected}
-        className={`absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-md border transition-opacity cursor-pointer ${
-          selected
-            ? 'border-accent bg-accent text-white opacity-100'
-            : selectMode
-            ? 'border-white/70 bg-black/55 text-transparent opacity-100 hover:border-white'
-            : 'border-white/60 bg-black/50 text-transparent opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-        }`}
-      >
-        <Check className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
-      </button>
+      {/* Owner-only selection checkbox */}
+      {isOwner && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect(item.id);
+          }}
+          aria-label={selected ? `إلغاء تحديد ${item.name}` : `تحديد ${item.name}`}
+          aria-pressed={selected}
+          className={`absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-md border transition-opacity cursor-pointer ${
+            selected
+              ? 'border-accent bg-accent text-white opacity-100'
+              : selectMode
+              ? 'border-white/70 bg-black/55 text-transparent opacity-100 hover:border-white'
+              : 'border-white/60 bg-black/50 text-transparent opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+          }`}
+        >
+          <Check className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+        </button>
+      )}
 
-      {/* Card Footer — Clean unboxed metadata + quiet icon actions */}
+      {/* Card Footer — Clean unboxed metadata + role-gated actions */}
       <div className="flex items-center justify-between gap-2 px-3.5 py-3">
         <div className="min-w-0 flex-1">
           <button
@@ -156,42 +156,56 @@ export function MediaCard({
               ·
             </span>
             <span>{formatFileSize(item.size)}</span>
-            {item.kind === 'video' && durationLabel && (
+            {isCached && (
               <>
                 <span aria-hidden="true" className="text-border-strong">
                   ·
                 </span>
-                <span className="font-mono text-[11px]">{durationLabel}</span>
+                <span className="text-ink-subtle">محفوظ بدون نت</span>
               </>
             )}
           </p>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => onToggleFavorite(item.id)}
-            aria-label={item.favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
-            aria-pressed={item.favorite}
-            className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              item.favorite
-                ? 'text-accent hover:bg-accent-soft'
-                : 'text-ink-subtle hover:bg-surface-elevated hover:text-ink'
-            }`}
-          >
-            <Heart
-              className={`h-4 w-4 ${item.favorite ? 'fill-current' : ''}`}
-              aria-hidden="true"
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => onDelete(item)}
-            aria-label={`حذف ${item.name}`}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-danger/15 hover:text-danger cursor-pointer"
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-          </button>
+          {isOwner ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(item.id)}
+                aria-label={item.favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+                aria-pressed={item.favorite}
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  item.favorite
+                    ? 'text-accent hover:bg-accent-soft'
+                    : 'text-ink-subtle hover:bg-surface-elevated hover:text-ink'
+                }`}
+              >
+                <Heart
+                  className={`h-4 w-4 ${item.favorite ? 'fill-current' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => onDelete(item)}
+                aria-label={`حذف ${item.name}`}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-danger/15 hover:text-danger cursor-pointer"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onDownload(item)}
+              aria-label={`تنزيل ${item.name}`}
+              title="تنزيل"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-surface-elevated hover:text-ink cursor-pointer"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
     </article>

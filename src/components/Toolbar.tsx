@@ -7,14 +7,24 @@ import {
   Trash2,
   X,
   ArrowUpDown,
+  CloudDownload,
+  Check,
 } from 'lucide-react';
 import type { MediaFilter, SortOption, ViewMode } from '../types/media';
 import { formatCountLabel, formatFileSize } from '../utils/format';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface ToolbarProps {
   totalImages: number;
   totalVideos: number;
   totalSize: number;
+  totalCount: number;
+  cachedCount: number;
+  isCachingOffline: boolean;
+  cacheProgress: { done: number; total: number } | null;
+  onCacheAllOffline: () => void;
+  isOnline: boolean;
+  isOwner: boolean;
   filteredCount: number;
   activeFilter: MediaFilter;
   onFilterChange: (filter: MediaFilter) => void;
@@ -32,17 +42,17 @@ interface ToolbarProps {
   onDeleteSelected: () => void;
 }
 
-const MOBILE_FILTERS: { id: MediaFilter; label: string }[] = [
-  { id: 'all', label: 'الكل' },
-  { id: 'image', label: 'الصور' },
-  { id: 'video', label: 'الفيديوهات' },
-  { id: 'favorites', label: 'المفضلة' },
-];
-
 export function Toolbar({
   totalImages,
   totalVideos,
   totalSize,
+  totalCount,
+  cachedCount,
+  isCachingOffline,
+  cacheProgress,
+  onCacheAllOffline,
+  isOnline,
+  isOwner,
   filteredCount,
   activeFilter,
   onFilterChange,
@@ -59,11 +69,26 @@ export function Toolbar({
   onClearSelection,
   onDeleteSelected,
 }: ToolbarProps) {
+  const mobileFilters: { id: MediaFilter; label: string }[] = isOwner
+    ? [
+        { id: 'all', label: 'الكل' },
+        { id: 'image', label: 'الصور' },
+        { id: 'video', label: 'الفيديوهات' },
+        { id: 'favorites', label: 'المفضلة' },
+      ]
+    : [
+        { id: 'all', label: 'الكل' },
+        { id: 'image', label: 'الصور' },
+        { id: 'video', label: 'الفيديوهات' },
+      ];
+
+  const allCached = totalCount > 0 && cachedCount >= totalCount;
+
   return (
     <div className="space-y-4 border-b border-border-subtle pb-4">
       {/* Mobile Filter Tabs */}
       <div className="flex items-center gap-1 overflow-x-auto pb-1 md:hidden" role="tablist">
-        {MOBILE_FILTERS.map((item) => {
+        {mobileFilters.map((item) => {
           const active = activeFilter === item.id;
           return (
             <button
@@ -73,9 +98,7 @@ export function Toolbar({
               aria-selected={active}
               onClick={() => onFilterChange(item.id)}
               className={`min-h-[40px] rounded-lg px-3.5 py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                active
-                  ? 'bg-surface-elevated text-ink'
-                  : 'text-ink-muted hover:text-ink'
+                active ? 'bg-surface-elevated text-ink' : 'text-ink-muted hover:text-ink'
               }`}
             >
               {item.label}
@@ -97,12 +120,53 @@ export function Toolbar({
             ·
           </span>
           <span className="font-mono text-xs">{formatFileSize(totalSize)}</span>
+          {cachedCount > 0 && (
+            <>
+              <span aria-hidden="true" className="text-border-strong">
+                ·
+              </span>
+              <span className="text-xs text-ink-subtle">
+                {allCached
+                  ? 'كل الملفات محفوظة بدون نت'
+                  : `${cachedCount} من ${totalCount} محفوظ بدون نت`}
+              </span>
+            </>
+          )}
         </div>
 
-        {/* Search, Sort, View & Select Controls */}
+        {/* Search, Sort, View, Offline Save, Install & Owner Select Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Save all for offline */}
+          {totalCount > 0 && (
+            <button
+              type="button"
+              onClick={onCacheAllOffline}
+              disabled={isCachingOffline || allCached || !isOnline}
+              className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                allCached
+                  ? 'border-border-subtle bg-surface/60 text-ink-muted cursor-default'
+                  : 'border-border-subtle bg-surface text-ink hover:border-border-strong hover:bg-surface-hover disabled:opacity-50 cursor-pointer'
+              }`}
+            >
+              {allCached ? (
+                <Check className="h-4 w-4 shrink-0 text-accent-hover" aria-hidden="true" />
+              ) : (
+                <CloudDownload className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {isCachingOffline && cacheProgress
+                  ? `جارٍ الحفظ ${cacheProgress.done}/${cacheProgress.total}`
+                  : allCached
+                  ? 'متاح بدون نت'
+                  : 'حفظ بدون نت'}
+              </span>
+            </button>
+          )}
+
+          <PWAInstallButton />
+
           {/* Search Input */}
-          <div className="relative flex-1 min-w-[200px] sm:flex-initial sm:w-64">
+          <div className="relative flex-1 min-w-[180px] sm:flex-initial sm:w-56">
             <Search
               className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle"
               aria-hidden="true"
@@ -196,25 +260,27 @@ export function Toolbar({
             </button>
           </div>
 
-          {/* Multi-select Toggle */}
-          <button
-            type="button"
-            onClick={onToggleSelectMode}
-            aria-pressed={selectMode}
-            className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              selectMode
-                ? 'border-accent bg-accent-soft text-ink'
-                : 'border-border-subtle bg-surface text-ink-muted hover:border-border-strong hover:text-ink'
-            }`}
-          >
-            <CheckSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>تحديد</span>
-          </button>
+          {/* Multi-select Toggle (Owner Only) */}
+          {isOwner && (
+            <button
+              type="button"
+              onClick={onToggleSelectMode}
+              aria-pressed={selectMode}
+              className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                selectMode
+                  ? 'border-accent bg-accent-soft text-ink'
+                  : 'border-border-subtle bg-surface text-ink-muted hover:border-border-strong hover:text-ink'
+              }`}
+            >
+              <CheckSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>تحديد</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Contextual Batch Action Bar */}
-      {(selectMode || selectedCount > 0) && (
+      {/* Contextual Batch Action Bar (Owner Only) */}
+      {isOwner && (selectMode || selectedCount > 0) && (
         <div className="animate-fade-in flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-elevated px-4 py-2.5 text-sm">
           <div className="flex items-center gap-4">
             <span className="font-medium text-ink tabular-nums">

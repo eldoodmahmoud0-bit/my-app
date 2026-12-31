@@ -1,6 +1,6 @@
 export type MediaKind = 'image' | 'video';
 
-export interface StoredMediaRecord {
+export interface MediaItem {
   id: string;
   name: string;
   originalName: string;
@@ -10,13 +10,14 @@ export interface StoredMediaRecord {
   width?: number;
   height?: number;
   duration?: number;
-  createdAt: number;
-  favorite: boolean;
-  blob: Blob;
-}
-
-export interface MediaItem extends StoredMediaRecord {
+  storageFile: string;
+  mediaUrl: string;
   url: string;
+  favorite: boolean;
+  isPublic: boolean;
+  ownerId: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type MediaFilter = 'all' | 'image' | 'video' | 'favorites';

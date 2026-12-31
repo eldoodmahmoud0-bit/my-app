@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "MediaItem": {
+      "title": "MediaItem",
+      "description": "Metadata for an uploaded photo or video displayed publicly in the gallery and managed exclusively by the owner.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display title of the media item.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "originalName": {
+          "type": "string",
+          "description": "Original sanitized filename uploaded by the owner.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "description": "Media type category.",
+          "enum": ["image", "video"]
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Validated MIME type of the media file.",
+          "pattern": "^(image|video)/[a-zA-Z0-9.+-]+$",
+          "maxLength": 80
+        },
+        "size": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Natural width in pixels."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Natural height in pixels."
+        },
+        "duration": {
+          "type": "number",
+          "description": "Video duration in seconds."
+        },
+        "storageFile": {
+          "type": "string",
+          "description": "Server-generated safe filename stored in uploads directory.",
+          "pattern": "^[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$",
+          "maxLength": 100
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "Relative API URL serving the media binary.",
+          "pattern": "^/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$",
+          "maxLength": 120
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the owner marked this item as a favorite."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Visibility flag allowing public gallery visitors to read the item."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the gallery owner who uploaded the item.",
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the media item was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the media item was last updated."
+        }
+      },
+      "required": [
+        "name",
+        "originalName",
+        "kind",
+        "mimeType",
+        "size",
+        "storageFile",
+        "mediaUrl",
+        "favorite",
+        "isPublic",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaItem" },
+      "description": "Publicly readable gallery media metadata. Create, update, and delete restricted strictly to the verified gallery owner."
+    }
+  }
+}
