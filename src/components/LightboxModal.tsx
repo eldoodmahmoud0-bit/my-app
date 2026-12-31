@@ -359,7 +359,7 @@ export function LightboxModal({
           </button>
         )}
 
-        <div className="animate-scale-in relative flex max-h-full max-w-full items-center justify-center">
+        <div className="animate-scale-in relative flex max-h-full max-w-full flex-col items-center justify-center">
           {item.kind === 'image' ? (
             <img
               key={item.id}
@@ -369,7 +369,7 @@ export function LightboxModal({
               className="max-h-[76vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
             />
           ) : (
-            <div className="relative flex items-center justify-center">
+            <div className="flex max-h-full w-full flex-col items-center justify-center gap-3">
               <video
                 ref={videoRef}
                 key={item.id}
@@ -379,33 +379,30 @@ export function LightboxModal({
                 playsInline
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
                 onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                className="max-h-[76vh] max-w-[90vw] rounded-lg bg-black shadow-2xl"
+                className="max-h-[62vh] max-w-[90vw] rounded-lg bg-black shadow-2xl sm:max-h-[66vh]"
               />
 
-              {/* Bold, high-contrast Arabic subtitles overlay synced to video bottom */}
+              {/* Dedicated bold Arabic subtitle bar placed BELOW the video so nothing covers the image */}
               {subtitlesEnabled && (
-                <div className="pointer-events-none absolute inset-x-4 bottom-14 z-10 flex justify-center sm:inset-x-8 sm:bottom-16">
+                <div className="flex min-h-[3.75rem] w-full max-w-4xl items-center justify-center px-2 sm:min-h-[4.25rem]">
                   {activeCueText ? (
                     <p
                       dir="rtl"
-                      className="max-w-3xl rounded-xl bg-black/85 px-5 py-2.5 text-center font-display text-lg font-extrabold leading-snug text-white shadow-2xl sm:px-6 sm:py-3 sm:text-2xl lg:text-[1.75rem]"
-                      style={{
-                        textShadow: '0 2px 6px rgba(0,0,0,0.95)',
-                      }}
+                      className="rounded-xl border border-white/10 bg-black/90 px-5 py-2.5 text-center font-display text-lg font-extrabold leading-snug text-white shadow-xl sm:px-6 sm:py-3 sm:text-2xl lg:text-[1.7rem]"
                     >
                       {activeCueText}
                     </p>
                   ) : subStatus === 'loading' ? (
                     <p
                       dir="rtl"
-                      className="rounded-lg bg-black/75 px-4 py-2 text-center font-display text-sm font-bold text-white/95 backdrop-blur-sm sm:text-base"
+                      className="rounded-lg bg-white/5 px-4 py-2 text-center font-display text-sm font-bold text-ink-muted sm:text-base"
                     >
                       جارٍ ترجمة الفيديو إلى العربية تلقائيًا...
                     </p>
                   ) : subStatus === 'error' && subError ? (
                     <div
                       dir="rtl"
-                      className="pointer-events-auto flex flex-wrap items-center justify-center gap-3 rounded-lg bg-black/85 px-4 py-2 text-xs font-medium text-[#ffb4b4] sm:text-sm"
+                      className="flex flex-wrap items-center justify-center gap-3 rounded-lg border border-danger/30 bg-danger/10 px-4 py-2 text-xs font-medium text-[#ffb4b4] sm:text-sm"
                     >
                       <span>{subError}</span>
                       <button
@@ -414,6 +411,22 @@ export function LightboxModal({
                           void loadSubtitles(false);
                         }}
                         className="rounded bg-accent px-2.5 py-1 text-xs font-bold text-white hover:bg-accent-hover cursor-pointer"
+                      >
+                        إعادة المحاولة
+                      </button>
+                    </div>
+                  ) : subStatus === 'empty' ? (
+                    <div
+                      dir="rtl"
+                      className="flex flex-wrap items-center justify-center gap-3 rounded-lg bg-white/5 px-4 py-2 text-xs font-medium text-ink-muted sm:text-sm"
+                    >
+                      <span>لم يُعثر على حوار قابل للترجمة في هذا الفيديو</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void loadSubtitles(false);
+                        }}
+                        className="rounded border border-border-strong px-2.5 py-1 text-xs font-semibold text-ink hover:bg-surface-elevated cursor-pointer"
                       >
                         إعادة المحاولة
                       </button>

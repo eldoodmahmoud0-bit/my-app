@@ -13,7 +13,7 @@ export function loadLocalSubtitles(storageFile: string): SubtitleCue[] | null {
     const raw = localStorage.getItem(`${SUB_LOCAL_PREFIX}${storageFile}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return null;
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
     return parsed as SubtitleCue[];
   } catch {
     return null;
@@ -21,6 +21,7 @@ export function loadLocalSubtitles(storageFile: string): SubtitleCue[] | null {
 }
 
 export function saveLocalSubtitles(storageFile: string, cues: SubtitleCue[]): void {
+  if (cues.length === 0) return;
   try {
     localStorage.setItem(`${SUB_LOCAL_PREFIX}${storageFile}`, JSON.stringify(cues));
   } catch {
@@ -34,10 +35,10 @@ export async function fetchOrGenerateArabicSubtitles(
 ): Promise<{ cues: SubtitleCue[]; fromCache: boolean }> {
   const force = options?.force === true;
 
-  // 1. Instant local offline cache hit (skip when owner forces regeneration)
+  // 1. Instant local offline cache hit (skip empty arrays and forced regeneration)
   if (!force) {
     const local = loadLocalSubtitles(storageFile);
-    if (local) {
+    if (local && local.length > 0) {
       return { cues: local, fromCache: true };
     }
   }
@@ -54,8 +55,10 @@ export async function fetchOrGenerateArabicSubtitles(
       if (getRes.ok) {
         const data = (await getRes.json()) as { cues?: SubtitleCue[] };
         const cues = Array.isArray(data.cues) ? data.cues : [];
-        saveLocalSubtitles(storageFile, cues);
-        return { cues, fromCache: true };
+        if (cues.length > 0) {
+          saveLocalSubtitles(storageFile, cues);
+          return { cues, fromCache: true };
+        }
       }
     } catch {
       if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -85,6 +88,8 @@ export async function fetchOrGenerateArabicSubtitles(
 
   const data = (await postRes.json()) as { cues?: SubtitleCue[]; cached?: boolean };
   const cues = Array.isArray(data.cues) ? data.cues : [];
-  saveLocalSubtitles(storageFile, cues);
+  if (cues.length > 0) {
+    saveLocalSubtitles(storageFile, cues);
+  }
   return { cues, fromCache: Boolean(data.cached) };
 }

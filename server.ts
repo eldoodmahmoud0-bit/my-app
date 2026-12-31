@@ -102,14 +102,27 @@ function getSubtitlePathForMedia(filename: string): string | null {
   return `${full}.subs.json`;
 }
 
+function parseTimestampToSeconds(val: unknown): number {
+  if (typeof val === 'number') return val;
+  if (typeof val !== 'string') return NaN;
+  const trimmed = val.trim().replace(',', '.');
+  if (!trimmed) return NaN;
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  const parts = trimmed.split(':').map(Number);
+  if (parts.some((p) => !Number.isFinite(p))) return NaN;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return NaN;
+}
+
 function normalizeSubtitleCues(raw: unknown): SubtitleCue[] {
   if (!Array.isArray(raw)) return [];
   const cues: SubtitleCue[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as { start?: unknown; end?: unknown; text?: unknown };
-    const start = Number(obj.start);
-    const end = Number(obj.end);
+    const start = parseTimestampToSeconds(obj.start);
+    const end = parseTimestampToSeconds(obj.end);
     const text = typeof obj.text === 'string' ? obj.text.trim() : '';
     if (!Number.isFinite(start) || !Number.isFinite(end) || !text) continue;
     if (start < 0 || end <= start) continue;
@@ -218,20 +231,27 @@ async function generateArabicSubtitlesForFile(
       store: false,
     });
 
-    const rawText = interaction.output_text?.trim() || '[]';
+    const rawText = interaction.output_text?.trim() || '';
     let parsed: unknown = [];
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      const match = rawText.match(/\[[\s\S]*\]/);
-      if (match) {
-        parsed = JSON.parse(match[0]);
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const match = rawText.match(/\[[\s\S]*\]/);
+        if (match) {
+          try {
+            parsed = JSON.parse(match[0]);
+          } catch {
+            parsed = [];
+          }
+        }
       }
     }
 
     const cues = normalizeSubtitleCues(parsed);
     const subPath = getSubtitlePathForMedia(filename);
-    if (subPath) {
+    // Only cache non-empty subtitles so transient failures or unparsed replies can retry
+    if (subPath && cues.length > 0) {
       fs.writeFileSync(
         subPath,
         JSON.stringify({ cues, updatedAt: Date.now(), language: 'ar' }),
@@ -347,10 +367,15 @@ async function startServer() {
         cues?: SubtitleCue[];
         updatedAt?: number;
       };
+      const cues = Array.isArray(content.cues) ? content.cues : [];
+      if (cues.length === 0) {
+        res.status(404).json({ cues: [], exists: false });
+        return;
+      }
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.json({
         exists: true,
-        cues: Array.isArray(content.cues) ? content.cues : [],
+        cues,
         updatedAt: content.updatedAt || Date.now(),
       });
     } catch {
@@ -406,12 +431,15 @@ async function startServer() {
           cues?: SubtitleCue[];
           updatedAt?: number;
         };
-        res.json({
-          cues: Array.isArray(content.cues) ? content.cues : [],
-          cached: true,
-          updatedAt: content.updatedAt || Date.now(),
-        });
-        return;
+        const cues = Array.isArray(content.cues) ? content.cues : [];
+        if (cues.length > 0) {
+          res.json({
+            cues,
+            cached: true,
+            updatedAt: content.updatedAt || Date.now(),
+          });
+          return;
+        }
       } catch {
         // regenerate if corrupted
       }
