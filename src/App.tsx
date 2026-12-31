@@ -41,6 +41,7 @@ import { OfflineBanner } from './components/OfflineBanner';
 import { SponsorBanner } from './components/SponsorBanner';
 import { AdsManagerModal } from './components/AdsManagerModal';
 import { EntryWarningModal } from './components/EntryWarningModal';
+import { OwnerLoginModal } from './components/OwnerLoginModal';
 import {
   subscribeAllAds,
   subscribePublicAds,
@@ -120,22 +121,12 @@ export default function App() {
   const [ads, setAds] = useState<AdItem[]>([]);
   const [logoSettings, setLogoSettings] = useState<SiteLogoSettings | null>(null);
   const [managerTab, setManagerTab] = useState<'ads' | 'logo' | null>(null);
-  const [warningAccepted, setWarningAccepted] = useState<boolean>(() => {
-    try {
-      return window.sessionStorage.getItem('x_translator_18_accepted') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [showOwnerLogin, setShowOwnerLogin] = useState(false);
+  const [warningAccepted, setWarningAccepted] = useState<boolean>(false);
   const activeLogoUrl = logoSettings?.logoUrl || DEFAULT_LOGO_URL;
 
   const handleAcceptWarning = useCallback(() => {
     setWarningAccepted(true);
-    try {
-      window.sessionStorage.setItem('x_translator_18_accepted', '1');
-    } catch {
-      // ignore storage errors
-    }
   }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -176,7 +167,9 @@ export default function App() {
 
   // Reset owner-only states if user signs out or isn't owner
   useEffect(() => {
-    if (!isOwner) {
+    if (isOwner) {
+      setShowOwnerLogin(false);
+    } else {
       setSelectMode(false);
       setSelectedIds(new Set());
       setManagerTab(null);
@@ -808,9 +801,7 @@ export default function App() {
         isSigningIn={isSigningIn}
         logoUrl={activeLogoUrl}
         onUploadClick={openFilePicker}
-        onSignInClick={() => {
-          void handleSignIn();
-        }}
+        onSignInClick={() => setShowOwnerLogin(true)}
       />
 
       <OfflineBanner />
@@ -881,9 +872,7 @@ export default function App() {
               {!isNonOwnerSignedIn && (
                 <button
                   type="button"
-                  onClick={() => {
-                    void handleSignIn();
-                  }}
+                  onClick={() => setShowOwnerLogin(true)}
                   disabled={isSigningIn}
                   className="mt-7 min-h-[42px] rounded-lg border border-border-strong bg-surface-elevated px-5 py-2 text-sm font-medium text-ink transition-colors hover:border-ink-subtle hover:bg-surface-hover cursor-pointer"
                 >
@@ -1161,6 +1150,17 @@ export default function App() {
           initialTab={managerTab}
           onClose={() => setManagerTab(null)}
           onNotify={(msg) => showToast(msg)}
+        />
+      )}
+
+      {!isOwner && showOwnerLogin && (
+        <OwnerLoginModal
+          logoUrl={activeLogoUrl}
+          isSigningIn={isSigningIn}
+          onGoogleSignIn={() => {
+            void handleSignIn();
+          }}
+          onClose={() => setShowOwnerLogin(false)}
         />
       )}
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Download, Film, Heart, ImageOff, Play, Trash2 } from 'lucide-react';
 import type { MediaItem } from '../types/media';
 import {
@@ -36,6 +36,11 @@ export function MediaListRow({
 }: MediaListRowProps) {
   const [hasError, setHasError] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+    setPosterFailed(false);
+  }, [item.id, item.storageFile]);
 
   const videoPosterUrl =
     item.kind === 'video' ? `/api/media/${encodeURIComponent(item.storageFile)}/poster` : '';
