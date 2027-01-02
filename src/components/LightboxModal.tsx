@@ -409,7 +409,7 @@ export function LightboxModal({
                   ref={videoRef}
                   key={item.id}
                   src={item.url}
-                  poster={`/api/media/${encodeURIComponent(item.storageFile)}/poster`}
+                  poster={`/api/media/${encodeURIComponent(item.storageFile)}/poster?v=end`}
                   controls
                   playsInline
                   onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}

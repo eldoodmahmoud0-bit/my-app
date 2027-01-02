@@ -93,6 +93,7 @@ export default function App() {
 
   const [items, setItems] = useState<MediaItem[]>(() => loadGallerySnapshot());
   const [isLoading, setIsLoading] = useState(() => loadGallerySnapshot().length === 0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [cachedUrls, setCachedUrls] = useState<Set<string>>(new Set());
   const [isCachingOffline, setIsCachingOffline] = useState(false);
   const [cacheProgress, setCacheProgress] = useState<{
@@ -179,14 +180,13 @@ export default function App() {
     }
   }, [activeFilter, isOwner]);
 
-  // Subscribe to public site logo setting (works for visitors & owner)
+  // Subscribe to public site logo setting immediately (does not wait for auth)
   useEffect(() => {
-    if (!authReady) return;
     return subscribeSiteLogo(
       (settings) => setLogoSettings(settings),
       () => {}
     );
-  }, [authReady]);
+  }, []);
 
   // Sync browser tab favicon & Apple touch icon when custom logo changes
   useEffect(() => {
@@ -199,38 +199,38 @@ export default function App() {
     });
   }, [logoSettings?.logoUrl]);
 
-  // Subscribe to custom sponsor ads (owner sees all, visitors see active only)
+  // Subscribe to sponsor ads immediately (visitors see active ads without waiting for auth; owner sees all)
   useEffect(() => {
-    if (!authReady) return;
-    const unsubscribe = isOwner
-      ? subscribeAllAds(
-          (list) => setAds(list),
-          () => {}
-        )
-      : subscribePublicAds(
-          (list) => setAds(list),
-          () => {}
-        );
+    const unsubscribe =
+      authReady && isOwner
+        ? subscribeAllAds(
+            (list) => setAds(list),
+            () => {}
+          )
+        : subscribePublicAds(
+            (list) => setAds(list),
+            () => {}
+          );
     return unsubscribe;
   }, [authReady, isOwner]);
 
-  // Subscribe to public Firestore gallery items (works for visitors & owner)
+  // Subscribe to public Firestore gallery items immediately (does not wait for auth)
   useEffect(() => {
-    if (!authReady) return;
-
     const unsubscribe = subscribePublicMedia(
       (records) => {
         setItems(records);
         saveGallerySnapshot(records);
+        setLoadError(null);
         setIsLoading(false);
       },
       () => {
+        setLoadError('تعذّر تحميل بيانات المعرض من الخادم الآن. تأكد من الاتصال بالإنترنت وأعد المحاولة.');
         setIsLoading(false);
       }
     );
 
     return unsubscribe;
-  }, [authReady]);
+  }, []);
 
   // Track which media URLs are already cached offline & silently pre-cache when online
   useEffect(() => {
@@ -849,7 +849,24 @@ export default function App() {
             ))}
           </div>
         ) : items.length === 0 ? (
-          isOwner ? (
+          loadError ? (
+            <section className="mx-auto mt-10 flex min-h-[340px] max-w-2xl flex-col items-center justify-center rounded-2xl border border-brand-red/40 bg-surface/60 px-6 py-14 text-center sm:mt-16">
+              <Images className="mb-4 h-10 w-10 text-brand-red-hover" aria-hidden="true" />
+              <h1 className="font-display text-2xl font-bold text-ink">
+                تعذّر تحميل المعرض
+              </h1>
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-ink-muted">
+                {loadError}
+              </p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-6 min-h-[42px] rounded-lg bg-accent px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-accent-hover cursor-pointer"
+              >
+                إعادة المحاولة
+              </button>
+            </section>
+          ) : isOwner ? (
             <UploadZone
               compact={false}
               isUploading={isUploading}

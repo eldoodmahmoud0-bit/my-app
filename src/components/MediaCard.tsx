@@ -42,7 +42,15 @@ export function MediaCard({
   }, [item.id, item.storageFile]);
 
   const videoPosterUrl =
-    item.kind === 'video' ? `/api/media/${encodeURIComponent(item.storageFile)}/poster` : '';
+    item.kind === 'video' ? `/api/media/${encodeURIComponent(item.storageFile)}/poster?v=end` : '';
+
+  const fallbackSeekSeconds =
+    item.kind === 'video' && typeof item.duration === 'number' && item.duration > 1
+      ? Math.max(
+          0.2,
+          item.duration > 6 ? Math.min(item.duration * 0.85, item.duration - 4) : item.duration * 0.75
+        ).toFixed(1)
+      : '0.1';
 
   const ext = formatFileExtension(item.mimeType, item.originalName);
   const durationLabel = item.kind === 'video' ? formatDuration(item.duration) : '';
@@ -78,16 +86,19 @@ export function MediaCard({
       >
         {hasError ? (
           <div
-            className={`flex w-full flex-col items-center justify-center gap-2 bg-surface-elevated p-6 text-ink-subtle ${
+            className={`flex w-full flex-col items-center justify-center gap-1.5 bg-surface-elevated p-5 text-center text-ink-subtle ${
               layout === 'masonry' ? 'aspect-[4/3]' : 'h-full'
             }`}
           >
             {item.kind === 'video' ? (
-              <Film className="h-7 w-7" aria-hidden="true" />
+              <Film className="h-7 w-7 text-brand-red-hover/80" aria-hidden="true" />
             ) : (
-              <ImageOff className="h-7 w-7" aria-hidden="true" />
+              <ImageOff className="h-7 w-7 text-brand-red-hover/80" aria-hidden="true" />
             )}
-            <span className="text-xs text-ink-muted line-clamp-1">{item.name}</span>
+            <span className="text-xs font-medium text-ink-muted line-clamp-1">{item.name}</span>
+            <span className="text-[11px] text-ink-subtle">
+              تعذّر تحميل الملف — قد يلزم إعادة رفعه
+            </span>
           </div>
         ) : item.kind === 'image' ? (
           <img
@@ -117,10 +128,20 @@ export function MediaCard({
               />
             ) : (
               <video
-                src={`${item.url}#t=0.1`}
+                src={`${item.url}#t=${fallbackSeekSeconds}`}
                 preload="metadata"
                 muted
                 playsInline
+                onLoadedMetadata={(e) => {
+                  const vid = e.currentTarget;
+                  if (Number.isFinite(vid.duration) && vid.duration > 1 && vid.currentTime < 0.5) {
+                    const target =
+                      vid.duration > 6
+                        ? Math.min(vid.duration * 0.85, vid.duration - 4)
+                        : vid.duration * 0.75;
+                    vid.currentTime = Math.max(0.2, target);
+                  }
+                }}
                 onError={() => setHasError(true)}
                 className={`w-full transition-transform duration-300 ease-out group-hover:scale-[1.02] ${
                   layout === 'grid'

@@ -43,7 +43,15 @@ export function MediaListRow({
   }, [item.id, item.storageFile]);
 
   const videoPosterUrl =
-    item.kind === 'video' ? `/api/media/${encodeURIComponent(item.storageFile)}/poster` : '';
+    item.kind === 'video' ? `/api/media/${encodeURIComponent(item.storageFile)}/poster?v=end` : '';
+
+  const fallbackSeekSeconds =
+    item.kind === 'video' && typeof item.duration === 'number' && item.duration > 1
+      ? Math.max(
+          0.2,
+          item.duration > 6 ? Math.min(item.duration * 0.85, item.duration - 4) : item.duration * 0.75
+        ).toFixed(1)
+      : '0.1';
 
   const ext = formatFileExtension(item.mimeType, item.originalName);
   const dims = getDimensionsLabel(item.width, item.height);
@@ -111,10 +119,20 @@ export function MediaListRow({
               />
             ) : (
               <video
-                src={`${item.url}#t=0.1`}
+                src={`${item.url}#t=${fallbackSeekSeconds}`}
                 preload="metadata"
                 muted
                 playsInline
+                onLoadedMetadata={(e) => {
+                  const vid = e.currentTarget;
+                  if (Number.isFinite(vid.duration) && vid.duration > 1 && vid.currentTime < 0.5) {
+                    const target =
+                      vid.duration > 6
+                        ? Math.min(vid.duration * 0.85, vid.duration - 4)
+                        : vid.duration * 0.75;
+                    vid.currentTime = Math.max(0.2, target);
+                  }
+                }}
                 onError={() => setHasError(true)}
                 className="h-full w-full object-cover"
               />

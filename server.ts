@@ -106,10 +106,49 @@ function getSubtitlePathForMedia(filename: string): string | null {
 function getPosterPathForMedia(filename: string): string | null {
   const full = resolveSafeUploadPath(filename);
   if (!full) return null;
+  return `${full}.poster.v2.jpg`;
+}
+
+function getLegacyPosterPathForMedia(filename: string): string | null {
+  const full = resolveSafeUploadPath(filename);
+  if (!full) return null;
   return `${full}.poster.jpg`;
 }
 
 const inFlightPosterJobs = new Map<string, Promise<boolean>>();
+
+function getVideoDurationSeconds(videoPath: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    execFile(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'default=noprint_wrappers=1:nokey=1',
+        videoPath,
+      ],
+      { timeout: 10000 },
+      (err, stdout) => {
+        if (err) {
+          resolve(null);
+          return;
+        }
+        const parsed = Number(String(stdout || '').trim());
+        resolve(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+      }
+    );
+  });
+}
+
+function computeNearEndSeek(duration: number, ratio: number): string {
+  const byRatio = duration * ratio;
+  const maxSafe = Math.max(0.2, duration - 4);
+  const clamped = duration > 6 ? Math.min(byRatio, maxSafe) : duration * 0.75;
+  return Math.max(0.2, clamped).toFixed(2);
+}
 
 function runFfmpegFrame(
   videoPath: string,
@@ -122,6 +161,8 @@ function runFfmpegFrame(
         '-y',
         '-loglevel',
         'error',
+        '-ss',
+        seekSeconds,
         '-i',
         videoPath,
         '-frames:v',
@@ -173,16 +214,39 @@ async function ensureVideoPoster(videoPath: string, posterPath: string): Promise
   const job = (async () => {
     const tmpPath = `${posterPath}.${crypto.randomUUID()}.tmp.jpg`;
     try {
-      let ok = await runFfmpegFrame(videoPath, tmpPath, '0.2', false);
-      const sizeBytes = ok && fs.existsSync(tmpPath) ? fs.statSync(tmpPath).size : 0;
-      if (!ok || sizeBytes < 3500) {
-        const thumbOk = await runFfmpegFrame(videoPath, tmpPath, '0', true);
-        if (thumbOk) ok = true;
+      const duration = await getVideoDurationSeconds(videoPath);
+      const candidates: Array<{ seek: string; thumb: boolean }> = [];
+
+      if (duration && duration > 1) {
+        // Primary target: the section right before the end (~85% of duration, avoiding final 4s fade-out/credits)
+        candidates.push({ seek: computeNearEndSeek(duration, 0.85), thumb: false });
+        candidates.push({ seek: computeNearEndSeek(duration, 0.78), thumb: false });
+        candidates.push({ seek: computeNearEndSeek(duration, 0.90), thumb: false });
+        candidates.push({ seek: computeNearEndSeek(duration, 0.70), thumb: true });
       }
-      if (!ok) {
-        ok = await runFfmpegFrame(videoPath, tmpPath, '0', false);
+      // Fallbacks if duration couldn't be probed or near-end frames were blank/dark
+      candidates.push({ seek: '0.2', thumb: true });
+      candidates.push({ seek: '0', thumb: false });
+
+      let ok = false;
+      for (const candidate of candidates) {
+        const extracted = await runFfmpegFrame(
+          videoPath,
+          tmpPath,
+          candidate.seek,
+          candidate.thumb
+        );
+        const sizeBytes = extracted && fs.existsSync(tmpPath) ? fs.statSync(tmpPath).size : 0;
+        if (extracted && sizeBytes >= 3500) {
+          ok = true;
+          break;
+        }
+        if (extracted && !ok) {
+          ok = true;
+        }
       }
-      if (!ok) {
+
+      if (!ok || !fs.existsSync(tmpPath)) {
         if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
         return false;
       }
@@ -781,6 +845,7 @@ async function startServer() {
     const fullPath = resolveSafeUploadPath(filename);
     const subPath = getSubtitlePathForMedia(filename);
     const posterPath = getPosterPathForMedia(filename);
+    const legacyPosterPath = getLegacyPosterPathForMedia(filename);
     if (!fullPath) {
       res.status(400).json({ error: 'Invalid filename' });
       return;
@@ -795,6 +860,9 @@ async function startServer() {
       }
       if (posterPath && fs.existsSync(posterPath)) {
         fs.unlinkSync(posterPath);
+      }
+      if (legacyPosterPath && fs.existsSync(legacyPosterPath)) {
+        fs.unlinkSync(legacyPosterPath);
       }
       res.status(200).json({ deleted: true });
     } catch {
