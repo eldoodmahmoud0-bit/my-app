@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Check, Download, Film, Heart, ImageOff, Play, Trash2 } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  Download,
+  Film,
+  Heart,
+  ImageOff,
+  Play,
+  Trash2,
+} from 'lucide-react';
 import type { MediaItem } from '../types/media';
 import {
   formatDateArabic,
@@ -8,6 +17,7 @@ import {
   formatFileSize,
   getDimensionsLabel,
 } from '../utils/format';
+import { getVideoPosterUrl } from '../utils/mediaUrl';
 
 interface MediaListRowProps {
   item: MediaItem;
@@ -36,14 +46,15 @@ export function MediaListRow({
 }: MediaListRowProps) {
   const [hasError, setHasError] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     setHasError(false);
     setPosterFailed(false);
+    setIsLoaded(false);
   }, [item.id, item.storageFile]);
 
-  const videoPosterUrl =
-    item.kind === 'video' ? `/api/media/${encodeURIComponent(item.storageFile)}/poster?v=end` : '';
+  const videoPosterUrl = getVideoPosterUrl(item);
 
   const fallbackSeekSeconds =
     item.kind === 'video' && typeof item.duration === 'number' && item.duration > 1
@@ -59,8 +70,8 @@ export function MediaListRow({
 
   return (
     <div
-      className={`group flex items-center gap-4 border-b border-border-subtle px-3 py-3 transition-colors sm:px-4 ${
-        isOwner && selected ? 'bg-accent-soft' : 'hover:bg-surface'
+      className={`group relative flex items-center gap-4 border-b border-border-subtle/80 px-3 py-3 transition-[background-color,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] sm:px-4 last:border-b-0 ${
+        isOwner && selected ? 'bg-accent-soft' : 'hover:bg-surface-hover/80'
       }`}
     >
       {/* Checkbox (Owner Only) */}
@@ -70,7 +81,7 @@ export function MediaListRow({
           onClick={() => onToggleSelect(item.id)}
           aria-label={selected ? `إلغاء تحديد ${item.name}` : `تحديد ${item.name}`}
           aria-pressed={selected}
-          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer ${
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-[background-color,border-color,transform] duration-200 active:scale-90 cursor-pointer ${
             selected
               ? 'border-accent bg-accent text-white'
               : selectMode
@@ -87,10 +98,17 @@ export function MediaListRow({
         type="button"
         onClick={() => (isOwner && selectMode ? onToggleSelect(item.id) : onOpen(item))}
         aria-label={`معاينة ${item.name}`}
-        className="relative h-14 w-20 shrink-0 overflow-hidden rounded-lg bg-canvas cursor-pointer"
+        className="relative h-14 w-22 shrink-0 overflow-hidden rounded-lg bg-canvas ring-1 ring-border-subtle/70 transition-[box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:ring-accent/55 cursor-pointer"
       >
+        {!hasError && !isLoaded && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 animate-pulse bg-surface-elevated"
+          />
+        )}
+
         {hasError ? (
-          <div className="flex h-full w-full items-center justify-center bg-surface-elevated text-ink-subtle">
+          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-surface-elevated to-canvas text-brand-red-hover/80">
             {item.kind === 'video' ? (
               <Film className="h-4 w-4" aria-hidden="true" />
             ) : (
@@ -103,8 +121,14 @@ export function MediaListRow({
             alt={item.name}
             loading="lazy"
             referrerPolicy="no-referrer"
-            onError={() => setHasError(true)}
-            className="h-full w-full object-cover"
+            onLoad={() => setIsLoaded(true)}
+            onError={() => {
+              setHasError(true);
+              setIsLoaded(true);
+            }}
+            className={`h-full w-full object-cover transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.07] motion-reduce:transition-none motion-reduce:group-hover:scale-100 ${
+              isLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         ) : (
           <>
@@ -114,8 +138,14 @@ export function MediaListRow({
                 alt={item.name}
                 loading="lazy"
                 referrerPolicy="no-referrer"
-                onError={() => setPosterFailed(true)}
-                className="h-full w-full object-cover"
+                onLoad={() => setIsLoaded(true)}
+                onError={() => {
+                  setPosterFailed(true);
+                  setIsLoaded(true);
+                }}
+                className={`h-full w-full object-cover transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.07] motion-reduce:transition-none motion-reduce:group-hover:scale-100 ${
+                  isLoaded ? 'opacity-100' : 'opacity-0'
+                }`}
               />
             ) : (
               <video
@@ -124,6 +154,7 @@ export function MediaListRow({
                 muted
                 playsInline
                 onLoadedMetadata={(e) => {
+                  setIsLoaded(true);
                   const vid = e.currentTarget;
                   if (Number.isFinite(vid.duration) && vid.duration > 1 && vid.currentTime < 0.5) {
                     const target =
@@ -133,12 +164,15 @@ export function MediaListRow({
                     vid.currentTime = Math.max(0.2, target);
                   }
                 }}
-                onError={() => setHasError(true)}
-                className="h-full w-full object-cover"
+                onError={() => {
+                  setHasError(true);
+                  setIsLoaded(true);
+                }}
+                className="h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.06] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
               />
             )}
-            <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
-              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+            <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white transition-colors duration-200 group-hover:bg-accent/45">
+              <Play className="h-4 w-4 fill-current transition-transform duration-200 group-hover:scale-110" aria-hidden="true" />
             </span>
           </>
         )}
@@ -149,10 +183,14 @@ export function MediaListRow({
         <button
           type="button"
           onClick={() => (isOwner && selectMode ? onToggleSelect(item.id) : onOpen(item))}
-          className="block max-w-full truncate text-right text-sm font-medium text-ink hover:text-white cursor-pointer"
+          className="inline-flex max-w-full items-center gap-1.5 truncate text-right text-sm font-semibold text-ink transition-colors duration-200 group-hover:text-white cursor-pointer"
           title={item.name}
         >
-          {item.name}
+          <span className="truncate">{item.name}</span>
+          <ChevronLeft
+            className="hidden h-3.5 w-3.5 shrink-0 text-accent-hover opacity-0 translate-x-1 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] sm:inline group-hover:opacity-100 group-hover:translate-x-0"
+            aria-hidden="true"
+          />
         </button>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted tabular-nums">
           <span>{item.kind === 'video' ? 'فيديو' : 'صورة'}</span>
@@ -194,21 +232,23 @@ export function MediaListRow({
       </div>
 
       {/* Actions */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex shrink-0 items-center gap-1">
         {isOwner && (
           <button
             type="button"
             onClick={() => onToggleFavorite(item.id)}
             aria-label={item.favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
             aria-pressed={item.favorite}
-            className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+            className={`flex h-9 w-9 items-center justify-center rounded-lg transition-[color,background-color,transform] duration-200 active:scale-90 cursor-pointer ${
               item.favorite
-                ? 'text-accent hover:bg-accent-soft'
+                ? 'text-brand-red-hover hover:bg-brand-red-soft'
                 : 'text-ink-subtle hover:bg-surface-elevated hover:text-ink'
             }`}
           >
             <Heart
-              className={`h-4 w-4 ${item.favorite ? 'fill-current' : ''}`}
+              className={`h-4 w-4 transition-transform duration-200 ${
+                item.favorite ? 'fill-current scale-110' : ''
+              }`}
               aria-hidden="true"
             />
           </button>
@@ -217,7 +257,7 @@ export function MediaListRow({
           type="button"
           onClick={() => onDownload(item)}
           aria-label={`تنزيل ${item.name}`}
-          className="hidden sm:flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-surface-elevated hover:text-ink cursor-pointer"
+          className="hidden h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-[color,background-color,transform] duration-200 hover:bg-accent-soft hover:text-accent-hover active:scale-90 sm:flex cursor-pointer"
         >
           <Download className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -226,7 +266,7 @@ export function MediaListRow({
             type="button"
             onClick={() => onDelete(item)}
             aria-label={`حذف ${item.name}`}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-danger/15 hover:text-danger cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-subtle transition-[color,background-color,transform] duration-200 hover:bg-danger/15 hover:text-danger active:scale-90 cursor-pointer"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
           </button>

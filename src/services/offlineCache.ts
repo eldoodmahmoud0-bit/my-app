@@ -23,7 +23,8 @@ export function loadGallerySnapshot(): MediaItem[] {
         Boolean(item) &&
         typeof item.id === 'string' &&
         typeof item.mediaUrl === 'string' &&
-        item.mediaUrl.startsWith('/api/media/')
+        (item.mediaUrl.startsWith('/api/media/') ||
+          item.mediaUrl.startsWith('https://res.cloudinary.com/'))
     );
   } catch {
     return [];

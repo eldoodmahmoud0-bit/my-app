@@ -26,6 +26,7 @@ import {
   formatFileSize,
   getDimensionsLabel,
 } from '../utils/format';
+import { getVideoPosterUrl } from '../utils/mediaUrl';
 
 import { DEFAULT_LOGO_URL } from '../services/siteSettingsStore';
 
@@ -409,7 +410,7 @@ export function LightboxModal({
                   ref={videoRef}
                   key={item.id}
                   src={item.url}
-                  poster={`/api/media/${encodeURIComponent(item.storageFile)}/poster?v=end`}
+                  poster={getVideoPosterUrl(item)}
                   controls
                   playsInline
                   onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}

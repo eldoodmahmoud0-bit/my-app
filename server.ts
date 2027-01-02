@@ -28,8 +28,55 @@ const OWNER_EMAIL = (process.env.OWNER_EMAIL || 'eldoodmahmoud0@gmail.com')
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
 const INLINE_VIDEO_LIMIT_BYTES = 15 * 1024 * 1024; // 15 MB inline base64 threshold
+const CLOUDINARY_FOLDER = 'x-mutarjim';
 const UPLOADS_DIR = path.resolve(__dirname, 'uploads');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+function getCloudinaryConfig(): {
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+} | null {
+  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+  const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+  if (!cloudName || !apiKey || !apiSecret) return null;
+  return { cloudName, apiKey, apiSecret };
+}
+
+function signCloudinaryParams(
+  params: Record<string, string | number>,
+  apiSecret: string
+): string {
+  const serialized = Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join('&');
+  return crypto.createHash('sha1').update(`${serialized}${apiSecret}`).digest('hex');
+}
+
+function resolveMediaType(
+  rawMimeInput: string,
+  originalName: string
+): { ext: string; mime: string; kind: 'image' | 'video' } | null {
+  const rawMime = rawMimeInput.split(';')[0].trim().toLowerCase();
+  const rawExt = path.extname(originalName).slice(1).toLowerCase();
+  if (MIME_TO_EXT[rawMime]) {
+    return {
+      ext: MIME_TO_EXT[rawMime].ext,
+      mime: rawMime === 'image/jpg' ? 'image/jpeg' : rawMime,
+      kind: MIME_TO_EXT[rawMime].kind,
+    };
+  }
+  if (EXT_TO_MIME[rawExt]) {
+    return {
+      ext: rawExt === 'jpeg' ? 'jpg' : rawExt,
+      mime: EXT_TO_MIME[rawExt].mime,
+      kind: EXT_TO_MIME[rawExt].kind,
+    };
+  }
+  return null;
+}
 
 const SAFE_FILE_REGEX =
   /^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$/;
@@ -704,7 +751,66 @@ async function startServer() {
     });
   });
 
-  // Owner-only streaming binary upload endpoint with 1MB write buffer
+  // Owner-only signed direct Cloudinary upload endpoint (secrets remain strictly on server)
+  app.post('/api/media/sign-upload', requireOwner, (req: Request, res: Response) => {
+    const cloud = getCloudinaryConfig();
+    if (!cloud) {
+      res.status(404).json({ provider: 'local', configured: false });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      fileName?: unknown;
+      mimeType?: unknown;
+      size?: unknown;
+      imagesOnly?: unknown;
+    };
+    const fileName = String(body.fileName || 'media').slice(0, 200);
+    const mimeType = String(body.mimeType || '');
+    const size = Number(body.size || 0);
+    const imagesOnly = body.imagesOnly === true;
+
+    if (!Number.isFinite(size) || size <= 0 || size > MAX_UPLOAD_BYTES) {
+      res.status(413).json({ error: 'File size must be between 1 byte and 100MB' });
+      return;
+    }
+
+    const resolved = resolveMediaType(mimeType, fileName);
+    if (!resolved || (imagesOnly && resolved.kind !== 'image')) {
+      res.status(415).json({ error: 'Unsupported media file type' });
+      return;
+    }
+
+    const fileId = crypto.randomUUID();
+    const storageFile = `${fileId}.${resolved.ext}`;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const resourceType = resolved.kind === 'video' ? 'video' : 'image';
+    const signature = signCloudinaryParams(
+      {
+        folder: CLOUDINARY_FOLDER,
+        public_id: fileId,
+        timestamp,
+      },
+      cloud.apiSecret
+    );
+
+    res.json({
+      provider: 'cloudinary',
+      uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloud.cloudName)}/${resourceType}/upload`,
+      apiKey: cloud.apiKey,
+      cloudName: cloud.cloudName,
+      folder: CLOUDINARY_FOLDER,
+      publicId: fileId,
+      storageFile,
+      timestamp,
+      signature,
+      resourceType,
+      mimeType: resolved.mime,
+      kind: resolved.kind,
+    });
+  });
+
+  // Owner-only streaming binary upload endpoint with 1MB write buffer (local fallback)
   app.post('/api/media/upload', requireOwner, (req: Request, res: Response) => {
     const rawMime = String(req.headers['x-file-mime'] || req.headers['content-type'] || '')
       .split(';')[0]
@@ -839,8 +945,8 @@ async function startServer() {
     });
   });
 
-  // Owner-only file deletion endpoint (cleans up cached subtitles too)
-  app.delete('/api/media/:filename', requireOwner, (req: Request, res: Response) => {
+  // Owner-only file deletion endpoint (cleans up Cloudinary asset, local file, poster, and subtitles)
+  app.delete('/api/media/:filename', requireOwner, async (req: Request, res: Response) => {
     const filename = String(req.params.filename || '');
     const fullPath = resolveSafeUploadPath(filename);
     const subPath = getSubtitlePathForMedia(filename);
@@ -852,6 +958,31 @@ async function startServer() {
     }
 
     try {
+      const cloud = getCloudinaryConfig();
+      if (cloud) {
+        const ext = path.extname(filename).slice(1).toLowerCase();
+        const fileId = path.basename(filename, path.extname(filename));
+        const inferredKind =
+          req.query.kind === 'video' || EXT_TO_MIME[ext]?.kind === 'video' ? 'video' : 'image';
+        const timestamp = Math.floor(Date.now() / 1000);
+        const publicId = `${CLOUDINARY_FOLDER}/${fileId}`;
+        const signature = signCloudinaryParams({ public_id: publicId, timestamp }, cloud.apiSecret);
+        const form = new URLSearchParams({
+          public_id: publicId,
+          timestamp: String(timestamp),
+          api_key: cloud.apiKey,
+          signature,
+        });
+        await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloud.cloudName)}/${inferredKind}/destroy`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: form.toString(),
+          }
+        ).catch(() => {});
+      }
+
       if (fs.existsSync(fullPath)) {
         fs.unlinkSync(fullPath);
       }
@@ -872,7 +1003,10 @@ async function startServer() {
 
   // Public gallery configuration helper
   app.get('/api/gallery/config', (_req: Request, res: Response) => {
-    res.json({ maxUploadBytes: MAX_UPLOAD_BYTES });
+    res.json({
+      maxUploadBytes: MAX_UPLOAD_BYTES,
+      storageProvider: getCloudinaryConfig() ? 'cloudinary' : 'local',
+    });
   });
 
   // Mount Vite middleware in dev or static dist in production

@@ -40,11 +40,14 @@ service cloud.firestore {
         && fileName.matches('^[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$');
     }
 
-    function isValidMediaUrl(url) {
+    function isValidMediaUrl(url, storageFile) {
       return url is string
         && url.size() >= 16
-        && url.size() <= 120
-        && url.matches('^/api/media/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$');
+        && url.size() <= 300
+        && (
+          url == '/api/media/' + storageFile
+          || url.matches('^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/(image|video)/upload/[a-zA-Z0-9._/\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$')
+        );
     }
 
     function isValidAdImageFile(fileName) {
@@ -54,11 +57,14 @@ service cloud.firestore {
         && fileName.matches('^[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$');
     }
 
-    function isValidAdImageUrl(url) {
+    function isValidAdImageUrl(url, storageFile) {
       return url is string
         && url.size() >= 16
-        && url.size() <= 120
-        && url.matches('^/api/media/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$');
+        && url.size() <= 300
+        && (
+          url == '/api/media/' + storageFile
+          || url.matches('^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/image/upload/[a-zA-Z0-9._/\\-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$')
+        );
     }
 
     function isValidOptionalDimension(val) {
@@ -112,8 +118,7 @@ service cloud.firestore {
         && (!('height' in data) || isValidOptionalDimension(data.height))
         && (!('duration' in data) || isValidOptionalDuration(data.duration))
         && isValidMediaFile(data.storageFile)
-        && isValidMediaUrl(data.mediaUrl)
-        && data.mediaUrl == '/api/media/' + data.storageFile
+        && isValidMediaUrl(data.mediaUrl, data.storageFile)
         && data.favorite is bool
         && data.isPublic is bool
         && data.ownerId is string && isValidId(data.ownerId)
@@ -146,8 +151,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && (!('description' in data) || (data.description is string && data.description.size() <= 300))
         && isValidAdImageFile(data.imageStorageFile)
-        && isValidAdImageUrl(data.imageUrl)
-        && data.imageUrl == '/api/media/' + data.imageStorageFile
+        && isValidAdImageUrl(data.imageUrl, data.imageStorageFile)
         && (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() >= 8 && data.linkUrl.size() <= 300 && data.linkUrl.matches('^https?://.+')))
         && data.active is bool
         && data.ownerId is string && isValidId(data.ownerId)
@@ -170,8 +174,7 @@ service cloud.firestore {
           'updatedAt'
         ])
         && isValidAdImageFile(data.logoStorageFile)
-        && isValidAdImageUrl(data.logoUrl)
-        && data.logoUrl == '/api/media/' + data.logoStorageFile
+        && isValidAdImageUrl(data.logoUrl, data.logoStorageFile)
         && data.ownerId is string && isValidId(data.ownerId)
         && data.updatedAt is timestamp;
     }

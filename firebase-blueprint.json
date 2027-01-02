@@ -52,9 +52,9 @@
         },
         "mediaUrl": {
           "type": "string",
-          "description": "Relative API URL serving the media binary.",
-          "pattern": "^/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)$",
-          "maxLength": 120
+          "description": "Relative API URL or verified Cloudinary CDN URL serving the media binary.",
+          "pattern": "^(/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg)|https://res\\.cloudinary\\.com/[a-zA-Z0-9_-]+/(image|video)/upload/[a-zA-Z0-9._/-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp|mp4|webm|mov|m4v|ogv|ogg))$",
+          "maxLength": 300
         },
         "favorite": {
           "type": "boolean",
@@ -120,9 +120,9 @@
         },
         "imageUrl": {
           "type": "string",
-          "description": "Relative API URL serving the ad image binary.",
-          "pattern": "^/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$",
-          "maxLength": 120
+          "description": "Relative API URL or verified Cloudinary image CDN URL serving the ad image.",
+          "pattern": "^(/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)|https://res\\.cloudinary\\.com/[a-zA-Z0-9_-]+/image/upload/[a-zA-Z0-9._/-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp))$",
+          "maxLength": 300
         },
         "linkUrl": {
           "type": "string",
@@ -174,9 +174,9 @@
         },
         "logoUrl": {
           "type": "string",
-          "description": "Relative API URL serving the custom logo image.",
-          "pattern": "^/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)$",
-          "maxLength": 120
+          "description": "Relative API URL or verified Cloudinary image CDN URL serving the custom logo.",
+          "pattern": "^(/api/media/[a-zA-Z0-9_-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp)|https://res\\.cloudinary\\.com/[a-zA-Z0-9_-]+/image/upload/[a-zA-Z0-9._/-]+\\.(jpg|jpeg|png|gif|webp|avif|bmp))$",
+          "maxLength": 300
         },
         "ownerId": {
           "type": "string",

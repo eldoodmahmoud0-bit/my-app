@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { isSupportedAdImage } from './adsStore';
+import { deleteMediaBinary, uploadMediaBinary } from './storageUpload';
 
 export const DEFAULT_LOGO_URL =
   '/assets/aistudio/1bb611bf-07f4-44df-91fc-82330464e6d0__1__8e2373ed.webp';
@@ -66,26 +67,7 @@ export async function uploadAndSaveSiteLogo(
   }
 
   const token = await user.getIdToken();
-  const safeName = encodeURIComponent(file.name.slice(0, 200) || 'logo.png');
-  const res = await fetch('/api/media/upload', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': file.type || 'application/octet-stream',
-      'X-File-Name': safeName,
-      'X-File-Mime': file.type || 'application/octet-stream',
-    },
-    body: file,
-  });
-  if (!res.ok) {
-    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'تعذّر رفع صورة اللوجو.');
-  }
-
-  const uploaded = (await res.json()) as {
-    storageFile: string;
-    mediaUrl: string;
-  };
+  const uploaded = await uploadMediaBinary(file, token, { imagesOnly: true });
 
   try {
     await setDoc(doc(db, SETTINGS_COLLECTION, SITE_DOC_ID), {
@@ -95,19 +77,13 @@ export async function uploadAndSaveSiteLogo(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    await fetch(`/api/media/${encodeURIComponent(uploaded.storageFile)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => {});
+    await deleteMediaBinary(uploaded.storageFile, token, 'image');
     handleFirestoreError(error, OperationType.WRITE, SITE_DOC_PATH);
   }
 
   // Best-effort cleanup of the previous custom logo file
   if (previousStorageFile && previousStorageFile !== uploaded.storageFile) {
-    await fetch(`/api/media/${encodeURIComponent(previousStorageFile)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => {});
+    await deleteMediaBinary(previousStorageFile, token, 'image');
   }
 
   return {
@@ -130,9 +106,6 @@ export async function resetSiteLogo(previousStorageFile?: string): Promise<void>
 
   if (previousStorageFile) {
     const token = await user.getIdToken();
-    await fetch(`/api/media/${encodeURIComponent(previousStorageFile)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => {});
+    await deleteMediaBinary(previousStorageFile, token, 'image');
   }
 }

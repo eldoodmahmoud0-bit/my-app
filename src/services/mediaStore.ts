@@ -13,7 +13,12 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
-import type { MediaItem, MediaKind } from '../types/media';
+import type { MediaItem } from '../types/media';
+import {
+  deleteMediaBinary,
+  uploadMediaBinary,
+  type BinaryUploadProgress,
+} from './storageUpload';
 
 const MEDIA_COLLECTION = 'media';
 const MAX_GALLERY_ITEMS = 100;
@@ -148,71 +153,7 @@ export function subscribePublicMedia(
   );
 }
 
-interface UploadServerResponse {
-  fileId: string;
-  storageFile: string;
-  mediaUrl: string;
-  size: number;
-  mimeType: string;
-  kind: MediaKind;
-}
-
-export interface UploadProgressInfo {
-  loaded: number;
-  total: number;
-  percent: number;
-}
-
-function uploadBinaryWithXHR(
-  file: File,
-  token: string,
-  onProgress?: (info: UploadProgressInfo) => void
-): Promise<UploadServerResponse> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/media/upload', true);
-    xhr.responseType = 'json';
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-    xhr.setRequestHeader('X-File-Mime', file.type || 'application/octet-stream');
-    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name.slice(0, 200)));
-
-    if (onProgress) {
-      xhr.upload.onprogress = (event) => {
-        const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
-        const loaded = Math.min(event.loaded, total);
-        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
-        onProgress({ loaded, total, percent });
-      };
-    }
-
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        const body =
-          xhr.response && typeof xhr.response === 'object'
-            ? (xhr.response as UploadServerResponse)
-            : (JSON.parse(xhr.responseText) as UploadServerResponse);
-        resolve(body);
-      } else {
-        let message = 'تعذّر رفع الملف إلى الخادم.';
-        try {
-          const errObj =
-            xhr.response && typeof xhr.response === 'object'
-              ? (xhr.response as { error?: string })
-              : (JSON.parse(xhr.responseText) as { error?: string });
-          if (errObj?.error) message = errObj.error;
-        } catch {
-          // keep default message
-        }
-        reject(new Error(message));
-      }
-    };
-
-    xhr.onerror = () => reject(new Error('انقطع الاتصال أثناء رفع الملف.'));
-    xhr.onabort = () => reject(new Error('تم إلغاء رفع الملف.'));
-    xhr.send(file);
-  });
-}
+export type UploadProgressInfo = BinaryUploadProgress;
 
 export async function uploadMediaFile(
   file: File,
@@ -239,7 +180,7 @@ export async function uploadMediaFile(
   });
 
   const [uploaded, meta] = await Promise.all([
-    uploadBinaryWithXHR(file, token, options?.onProgress),
+    uploadMediaBinary(file, token, { onProgress: options?.onProgress }),
     metaPromise,
   ]);
 
@@ -277,11 +218,8 @@ export async function uploadMediaFile(
   try {
     await setDoc(doc(db, MEDIA_COLLECTION, mediaId), payload);
   } catch (error) {
-    // Clean up orphaned uploaded binary if Firestore metadata write fails
-    await fetch(`/api/media/${encodeURIComponent(uploaded.storageFile)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => {});
+    // Clean up orphaned uploaded asset if Firestore metadata write fails
+    await deleteMediaBinary(uploaded.storageFile, token, uploaded.kind);
     handleFirestoreError(error, OperationType.CREATE, docPath);
   }
 
@@ -347,8 +285,5 @@ export async function deleteMediaItem(item: MediaItem): Promise<void> {
   }
 
   const token = await user.getIdToken();
-  await fetch(`/api/media/${encodeURIComponent(item.storageFile)}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  }).catch(() => {});
+  await deleteMediaBinary(item.storageFile, token, item.kind);
 }

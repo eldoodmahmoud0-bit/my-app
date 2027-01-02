@@ -965,7 +965,7 @@ export default function App() {
                 </button>
               </div>
             ) : viewMode === 'list' ? (
-              <div className="overflow-hidden rounded-xl border border-border-subtle bg-surface/40">
+              <div className="overflow-hidden rounded-2xl border border-border-subtle bg-surface/50">
                 {filteredItems.map((item) => (
                   <MediaListRow
                     key={item.id}
@@ -987,7 +987,7 @@ export default function App() {
                 ))}
               </div>
             ) : viewMode === 'masonry' ? (
-              <div className="columns-1 gap-5 sm:columns-2 lg:columns-3 xl:columns-4">
+              <div className="columns-1 gap-5 sm:columns-2 sm:gap-6 lg:columns-3 xl:columns-4">
                 {filteredItems.map((item) => (
                   <MediaCard
                     key={item.id}
@@ -1011,7 +1011,7 @@ export default function App() {
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3 xl:grid-cols-4">
                 {filteredItems.map((item) => (
                   <MediaCard
                     key={item.id}

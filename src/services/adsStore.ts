@@ -14,6 +14,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { deleteMediaBinary, uploadMediaBinary } from './storageUpload';
 
 export const ADS_COLLECTION = 'ads';
 
@@ -144,33 +145,6 @@ export function isSupportedAdImage(file: File): boolean {
   return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp'].includes(ext);
 }
 
-async function uploadAdImageBinary(file: File, token: string): Promise<{
-  fileId: string;
-  storageFile: string;
-  mediaUrl: string;
-}> {
-  const safeName = encodeURIComponent(file.name.slice(0, 200) || 'ad.jpg');
-  const res = await fetch('/api/media/upload', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': file.type || 'application/octet-stream',
-      'X-File-Name': safeName,
-      'X-File-Mime': file.type || 'application/octet-stream',
-    },
-    body: file,
-  });
-  if (!res.ok) {
-    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'تعذّر رفع صورة الإعلان.');
-  }
-  return (await res.json()) as {
-    fileId: string;
-    storageFile: string;
-    mediaUrl: string;
-  };
-}
-
 export async function createAdItem(input: CreateAdInput): Promise<AdItem> {
   const user = auth.currentUser;
   if (!user) {
@@ -190,7 +164,7 @@ export async function createAdItem(input: CreateAdInput): Promise<AdItem> {
   }
 
   const token = await user.getIdToken();
-  const uploaded = await uploadAdImageBinary(input.imageFile, token);
+  const uploaded = await uploadMediaBinary(input.imageFile, token, { imagesOnly: true });
 
   const payload: Record<string, unknown> = {
     title,
@@ -213,11 +187,8 @@ export async function createAdItem(input: CreateAdInput): Promise<AdItem> {
   try {
     await setDoc(docRef, payload);
   } catch (error) {
-    // Cleanup orphaned uploaded file if Firestore write fails
-    await fetch(`/api/media/${encodeURIComponent(uploaded.storageFile)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => {});
+    // Cleanup orphaned uploaded image if Firestore write fails
+    await deleteMediaBinary(uploaded.storageFile, token, 'image');
     handleFirestoreError(error, OperationType.CREATE, `${ADS_COLLECTION}/${uploaded.fileId}`);
   }
 
@@ -287,8 +258,5 @@ export async function deleteAdItem(ad: AdItem): Promise<void> {
   }
 
   const token = await user.getIdToken();
-  await fetch(`/api/media/${encodeURIComponent(ad.imageStorageFile)}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  }).catch(() => {});
+  await deleteMediaBinary(ad.imageStorageFile, token, 'image');
 }
