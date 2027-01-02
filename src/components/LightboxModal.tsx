@@ -46,6 +46,8 @@ interface LightboxModalProps {
   onDelete: (item: MediaItem) => void;
 }
 
+const INTRO_DURATION_SECONDS = 3;
+
 export function LightboxModal({
   item,
   isOwner,
@@ -75,6 +77,7 @@ export function LightboxModal({
   const [subError, setSubError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [showVideoIntro, setShowVideoIntro] = useState(item.kind === 'video');
+  const [introCountdown, setIntroCountdown] = useState(INTRO_DURATION_SECONDS);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -84,20 +87,32 @@ export function LightboxModal({
     setDraftName(item.name);
     setCurrentTime(0);
     setShowVideoIntro(item.kind === 'video');
+    setIntroCountdown(INTRO_DURATION_SECONDS);
   }, [item.id, item.kind, item.name]);
-
-  // Keep video paused while the advisory notice is shown
-  useEffect(() => {
-    if (item.kind !== 'video' || !showVideoIntro) return;
-    if (videoRef.current && !videoRef.current.paused) {
-      videoRef.current.pause();
-    }
-  }, [item.kind, showVideoIntro]);
 
   const dismissIntroAndPlay = useCallback(() => {
     setShowVideoIntro(false);
     void videoRef.current?.play().catch(() => {});
   }, []);
+
+  // Keep video paused while the 3-second advisory notice counts down, then auto-play
+  useEffect(() => {
+    if (item.kind !== 'video' || !showVideoIntro) return;
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+
+    if (introCountdown <= 0) {
+      dismissIntroAndPlay();
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setIntroCountdown((prev) => prev - 1);
+    }, 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [dismissIntroAndPlay, introCountdown, item.kind, showVideoIntro]);
 
   const loadSubtitles = useCallback(
     async (force = false) => {
@@ -457,10 +472,31 @@ export function LightboxModal({
                         </span>
                       </p>
                       <div className="mt-4 flex flex-col items-center gap-2.5">
+                        <p className="text-xs font-semibold text-ink-muted tabular-nums">
+                          سيبدأ التشغيل تلقائيًا خلال{' '}
+                          <span className="font-mono text-sm font-bold text-white">
+                            {Math.max(1, introCountdown)}
+                          </span>{' '}
+                          {introCountdown === 1 ? 'ثانية' : 'ثوانٍ'}
+                        </p>
+                        <div
+                          aria-hidden="true"
+                          className="h-1.5 w-full overflow-hidden rounded-full bg-canvas/80"
+                        >
+                          <div
+                            className={`h-full origin-right rounded-full bg-gradient-to-l from-brand-red to-accent transition-transform duration-1000 ease-linear ${
+                              introCountdown >= 3
+                                ? 'scale-x-[0.33]'
+                                : introCountdown === 2
+                                ? 'scale-x-[0.67]'
+                                : 'scale-x-100'
+                            }`}
+                          />
+                        </div>
                         <button
                           type="button"
                           onClick={dismissIntroAndPlay}
-                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-brand-red to-accent px-5 py-2.5 text-sm font-bold text-white shadow-lg transition-opacity hover:opacity-95 cursor-pointer"
+                          className="mt-1 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-brand-red to-accent px-5 py-2.5 text-sm font-bold text-white shadow-lg transition-opacity hover:opacity-95 cursor-pointer"
                         >
                           <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                           <span>تشغيل الفيديو الآن</span>
